@@ -1,0 +1,101 @@
+"use client";
+import type { ReactNode } from "react";
+import type { RiskLevel } from "@/lib/calc";
+
+export async function api<T = unknown>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+  const { json, ...rest } = init || {};
+  const res = await fetch(url, {
+    ...rest,
+    headers: json !== undefined ? { "content-type": "application/json", ...(rest.headers || {}) } : rest.headers,
+    body: json !== undefined ? JSON.stringify(json) : rest.body,
+  });
+  if (res.status === 401) {
+    location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+    throw new Error("กรุณาเข้าสู่ระบบ");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as { error?: string }).error || `เกิดข้อผิดพลาด (${res.status})`);
+  return data as T;
+}
+
+export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "good" | "bad" | "gold" }) {
+  const color = tone === "good" ? "text-good" : tone === "bad" ? "text-hit" : tone === "gold" ? "text-gold" : "text-white";
+  return (
+    <div className="card px-4 py-3">
+      <div className="text-xs text-muted">{label}</div>
+      <div className={`num mt-1 text-xl font-semibold ${color}`}>{value}</div>
+      {sub != null && <div className="num mt-0.5 text-xs text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+const RISK = {
+  low: { label: "ความเสี่ยงต่ำ", cls: "bg-good/15 text-good border-good/40" },
+  medium: { label: "ความเสี่ยงปานกลาง", cls: "bg-warn/15 text-warn border-warn/40" },
+  high: { label: "ความเสี่ยงสูง", cls: "bg-hit/15 text-hit border-hit/40" },
+};
+export function RiskBadge({ risk }: { risk: RiskLevel }) {
+  const r = RISK[risk];
+  return <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${r.cls}`}>{r.label}</span>;
+}
+
+const HEAT = {
+  hot: { label: "กระดานร้อน · น่าเล่น", cls: "text-hit" },
+  normal: { label: "ปกติ", cls: "text-gold" },
+  cold: { label: "กระดานเย็น · ขายยาก", cls: "text-sky-400" },
+};
+export function HeatTag({ heat }: { heat: string }) {
+  const h = HEAT[heat as keyof typeof HEAT] || HEAT.normal;
+  return <span className={`text-xs font-medium ${h.cls}`}>{h.label}</span>;
+}
+
+export function Badge({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "gold" | "hit" | "good" }) {
+  const cls = {
+    muted: "bg-panel2 text-muted border-line",
+    gold: "bg-gold/15 text-gold border-gold/40",
+    hit: "bg-hit/15 text-hit border-hit/40",
+    good: "bg-good/15 text-good border-good/40",
+  }[tone];
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${cls}`}>{children}</span>;
+}
+
+export function ErrorBox({ error }: { error: string | null }) {
+  if (!error) return null;
+  return <div className="rounded-lg border border-hit/40 bg-hit/10 px-3 py-2 text-sm text-hit">{error}</div>;
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="card px-6 py-12 text-center text-sm text-muted">{children}</div>;
+}
+
+export const thaiDate = (s: string | null | undefined, withTime = true) =>
+  s
+    ? new Date(s).toLocaleString("th-TH", {
+        timeZone: "Asia/Bangkok",
+        day: "numeric",
+        month: "short",
+        year: "2-digit",
+        ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+      })
+    : "-";
+
+export function MonthPicker({ value, onChange, allowAll }: { value: string; onChange: (v: string) => void; allowAll?: boolean }) {
+  const months: string[] = [];
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  for (let i = 0; i < 18; i++) {
+    const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+    months.push(`${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  const label = (m: string) =>
+    new Date(`${m}-15T00:00:00Z`).toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "UTC" });
+  return (
+    <select className="field w-auto" value={value} onChange={(e) => onChange(e.target.value)}>
+      {allowAll && <option value="all">ทั้งหมด</option>}
+      {months.map((m) => (
+        <option key={m} value={m}>
+          {label(m)}
+        </option>
+      ))}
+    </select>
+  );
+}

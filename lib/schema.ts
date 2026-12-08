@@ -1,0 +1,83 @@
+// Idempotent schema; runs once per server instance on first query.
+// Money is stored as whole baht (integer).
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS boards (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  price_per_sp INTEGER NOT NULL,
+  total_sp INTEGER NOT NULL DEFAULT 100,
+  buyback_amount INTEGER NOT NULL DEFAULT 0,
+  sellback_pct INTEGER NOT NULL DEFAULT 70,
+  base_card_cost INTEGER NOT NULL DEFAULT 0,
+  promos JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  source JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS prizes (
+  id SERIAL PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  number INTEGER,
+  name TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  is_last_one BOOLEAN NOT NULL DEFAULT false,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS prizes_board_number ON prizes(board_id, number) WHERE number IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS players (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  contact TEXT,
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS players_name_lower ON players(lower(name));
+
+CREATE TABLE IF NOT EXISTS turns (
+  id SERIAL PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  sp_count INTEGER NOT NULL,
+  list_amount INTEGER NOT NULL,
+  charged_amount INTEGER NOT NULL,
+  promo_label TEXT,
+  note TEXT,
+  voided BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS draws (
+  id SERIAL PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  turn_id INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  kind TEXT NOT NULL DEFAULT 'draw',
+  slot_no INTEGER,
+  number INTEGER,
+  prize_id INTEGER REFERENCES prizes(id),
+  resolution TEXT NOT NULL,
+  sellback_pct INTEGER,
+  payout INTEGER NOT NULL DEFAULT 0,
+  goods_value INTEGER NOT NULL DEFAULT 0,
+  voided BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS draws_board_slot ON draws(board_id, slot_no) WHERE NOT voided AND slot_no IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS draws_board_number ON draws(board_id, number) WHERE NOT voided AND number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS draws_player ON draws(player_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id SERIAL PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  action TEXT NOT NULL,
+  board_id INTEGER,
+  player_id INTEGER,
+  summary TEXT,
+  detail JSONB
+);
+CREATE INDEX IF NOT EXISTS audit_logs_at ON audit_logs(at DESC);
+`;
