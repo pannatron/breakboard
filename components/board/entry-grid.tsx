@@ -119,8 +119,8 @@ export function EntryGrid({
     const waiting = pendingByName.get(name);
     if (override && waiting?.length) {
       try {
-        await api(`/api/draws/${waiting[0].id}`, { method: "PATCH", json: { slotNo: slot, number, resolution: hit ? "keep" : missDefault } });
-        await reload();
+        const r = await api<{ board: BoardData }>(`/api/draws/${waiting[0].id}`, { method: "PATCH", json: { slotNo: slot, number, resolution: hit ? "keep" : missDefault } });
+        onSaved(r.board);
         setLastName(name);
         const left = waiting.length - 1;
         setQuickMsg({
@@ -207,14 +207,14 @@ export function EntryGrid({
           : numberError(number);
     if (err) return setErrors((x) => ({ ...x, [-d.id]: err }));
     try {
-      await api(`/api/draws/${d.id}`, { method: "PATCH", json: { slotNo: slot, number } });
+      const r = await api<{ board: BoardData }>(`/api/draws/${d.id}`, { method: "PATCH", json: { slotNo: slot, number } });
       setFill((x) => {
         const c = { ...x };
         delete c[d.id];
         return c;
       });
       setErrors((x) => ({ ...x, [-d.id]: "" }));
-      await reload();
+      onSaved(r.board);
     } catch (e) {
       setErrors((x) => ({ ...x, [-d.id]: (e as Error).message }));
     }

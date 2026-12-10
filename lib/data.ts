@@ -27,10 +27,11 @@ export async function audit(
   summary: string,
   opts: { boardId?: number | null; playerId?: number | null; detail?: unknown } = {}
 ) {
-  await q(
+  // Written in the background: the log is not worth a database round-trip on every save.
+  q(
     `INSERT INTO audit_logs(action, board_id, player_id, summary, detail) VALUES ($1,$2,$3,$4,$5::jsonb)`,
     [action, opts.boardId ?? null, opts.playerId ?? null, summary, JSON.stringify(opts.detail ?? null)]
-  );
+  ).catch((e) => console.error("audit log failed", e));
 }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string));
@@ -158,9 +159,8 @@ export async function updatePrize(prizeId: number, patch: { name?: string; value
 }
 
 export async function loadBoard(id: number) {
-  const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [id]);
-  if (!board) throw new AppError("ไม่พบกระดาน", 404);
-  const [prizes, draws, turns] = await Promise.all([
+  const [board, prizes, draws, turns] = await Promise.all([
+    q1<Board>(`SELECT * FROM boards WHERE id=$1`, [id]),
     q<Prize>(`SELECT * FROM prizes WHERE board_id=$1 ORDER BY is_last_one, sort, id`, [id]),
     q<Draw>(`SELECT * FROM draws WHERE board_id=$1 ORDER BY id`, [id]),
     q<Turn & { player_name: string }>(
@@ -168,6 +168,7 @@ export async function loadBoard(id: number) {
       [id]
     ),
   ]);
+  if (!board) throw new AppError("ไม่พบกระดาน", 404);
   const b = normalize(board);
   const ds = draws.map(normalize);
   const ts = turns.map(normalize);
@@ -268,15 +269,10 @@ export async function createTurn(input: TurnInput) {
   const turnId = turn!.id as number;
 
   try {
-    for (const d of input.draws) {
-      if (d.slotNo == null || d.number == null) {
-        await q(
-          `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value)
-           VALUES ($1,$2,$3,'draw',NULL,NULL,NULL,$4,NULL,0,0)`,
-          [board.id, turnId, player.id, d.resolution === "buyback" ? "buyback" : "keep"]
-        );
-        continue;
-      }
+    // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
+    const rows: unknown[][] = input.draws.map((d) => {
+      if (d.slotNo == null || d.number == null)
+        return [board.id, turnId, player.id, null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
       const prize = prizes.find((p) => !p.is_last_one && p.number === d.number) || null;
       const resolution: Resolution = prize
         ? d.resolution === "sellback"
@@ -287,12 +283,18 @@ export async function createTurn(input: TurnInput) {
           : "keep";
       const pctUsed = prize && resolution === "sellback" ? (d.sellbackPct ?? board.sellback_pct) : null;
       const eco = drawEconomics(board, prize ? prize.value : null, resolution, pctUsed);
-      await q(
-        `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value)
-         VALUES ($1,$2,$3,'draw',$4,$5,$6,$7,$8,$9,$10)`,
-        [board.id, turnId, player.id, d.slotNo, d.number, prize?.id ?? null, resolution, pctUsed, eco.payout, eco.goods]
-      );
-    }
+      return [board.id, turnId, player.id, d.slotNo, d.number, prize?.id ?? null, resolution, pctUsed, eco.payout, eco.goods];
+    });
+    const values = rows
+      .map((_, i) => {
+        const n = (k: number) => `$${i * 10 + k}`;
+        return `(${n(1)},${n(2)},${n(3)},'draw',${n(4)},${n(5)},${n(6)},${n(7)},${n(8)},${n(9)},${n(10)})`;
+      })
+      .join(",");
+    await q(
+      `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value) VALUES ${values}`,
+      rows.flat()
+    );
   } catch (e) {
     await q(`DELETE FROM turns WHERE id=$1`, [turnId]);
     throw new AppError("บันทึกไม่สำเร็จ (ซองหรือเลขซ้ำกับรายการที่เพิ่งบันทึก) ลองโหลดหน้าใหม่", 409);
@@ -442,7 +444,8 @@ export async function voidPayment(id: number) {
 export async function boardLedger(boardId: number) {
   const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
   const per = perRow(board || { slots_per_row: 10 });
-  const players = await q(
+  const [players, draws, paymentRows] = await Promise.all([
+    q(
     `SELECT p.id, p.name,
        COALESCE((SELECT SUM(sp_count) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS sp,
        COALESCE((SELECT SUM(charged_amount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS charges,
@@ -454,15 +457,15 @@ export async function boardLedger(boardId: number) {
      WHERE EXISTS (SELECT 1 FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided)
         OR EXISTS (SELECT 1 FROM payments pm WHERE pm.board_id=$1 AND pm.player_id=p.id AND NOT pm.voided)`,
     [boardId]
-  );
-  const draws = await q(
-    `SELECT d.player_id, d.kind, d.slot_no, d.number, d.resolution, d.payout, d.sellback_pct, pr.name AS prize_name, pr.value AS prize_value
-     FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id WHERE d.board_id=$1 AND NOT d.voided ORDER BY d.id`,
-    [boardId]
-  );
-  const payments = (
-    await q(`SELECT * FROM payments WHERE board_id=$1 AND NOT voided ORDER BY id DESC`, [boardId])
-  ).map(normalize);
+    ),
+    q(
+      `SELECT d.player_id, d.kind, d.slot_no, d.number, d.resolution, d.payout, d.sellback_pct, pr.name AS prize_name, pr.value AS prize_value
+       FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id WHERE d.board_id=$1 AND NOT d.voided ORDER BY d.id`,
+      [boardId]
+    ),
+    q(`SELECT * FROM payments WHERE board_id=$1 AND NOT voided ORDER BY id DESC`, [boardId]),
+  ]);
+  const payments = paymentRows.map(normalize);
   return {
     perRow: per,
     payments,
