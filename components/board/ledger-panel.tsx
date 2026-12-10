@@ -11,7 +11,8 @@ const owedText = (owed: number) =>
 export function summaryText(boardName: string, p: LedgerPlayer, per: number, buyback: number) {
   const lines = [`สรุปยอด · ${boardName}`, `ผู้เล่น: ${p.name}`, ""];
   lines.push(`จุ่ม ${p.sp} ซอง: ${p.numbers.map((n) => `${slotLabel(n.slot, per)} → ${n.number}${n.prize ? ` (${n.prize})` : ""}`).join(", ")}`);
-  lines.push(`ค่าจุ่ม ${fmt(p.charges)} บาท${p.saved > 0 ? ` (ส่วนลดโปร ${fmt(p.saved)})` : ""}`);
+  const offs = [p.saved > 0 ? `ส่วนลดโปร ${fmt(p.saved)}` : "", p.discount > 0 ? `ส่วนลดพิเศษ ${fmt(p.discount)}` : ""].filter(Boolean);
+  lines.push(`ค่าจุ่ม ${fmt(p.charges)} บาท${offs.length ? ` (${offs.join(" · ")})` : ""}`);
   for (const h of p.hits)
     lines.push(
       `🎉 ${h.kind === "last_one" ? "LAST ONE" : `เลข ${h.number}`} ${h.prize_name} (${fmt(h.prize_value)}) · ${h.resolution === "sellback" ? `ขายคืนร้าน ${fmt(h.payout)}` : "รับการ์ด"}`
@@ -32,6 +33,7 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<number | null>(null);
+  const [disc, setDisc] = useState("");
   const totalOwed = ledger.players.filter((p) => p.owed > 0).reduce((s, p) => s + p.owed, 0);
   const totalShopOwes = ledger.players.filter((p) => p.owed < 0).reduce((s, p) => s - p.owed, 0);
 
@@ -81,6 +83,7 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                   setOpen(isOpen ? null : p.id);
                   setAmount(p.owed ? String(Math.abs(p.owed)) : "");
                   setNote("");
+                  setDisc(p.discount ? String(p.discount) : "");
                 }}
               >
                 <div className="min-w-0 flex-1">
@@ -116,6 +119,12 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                         <span className="text-right text-good">−{fmt(p.saved)}</span>
                       </>
                     )}
+                    {p.discount > 0 && (
+                      <>
+                        <span className="text-muted">ส่วนลดพิเศษ</span>
+                        <span className="text-right text-good">−{fmt(p.discount)}</span>
+                      </>
+                    )}
                     <span className="text-muted">ค่าจุ่ม</span>
                     <span className="text-right">{fmt(p.charges)}</span>
                     <span className="text-muted">
@@ -127,6 +136,36 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                     <span className="font-semibold">{o.label}</span>
                     <span className={`text-right font-semibold ${o.cls}`}>{fmt(Math.abs(p.owed))}</span>
                   </div>
+                  {p.sp > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line px-2 py-1.5">
+                      <span className="text-muted">ส่วนลดพิเศษ (บาท)</span>
+                      <input
+                        className="field num w-24 py-1"
+                        inputMode="numeric"
+                        value={disc}
+                        onChange={(e) => setDisc(e.target.value.replace(/[^\d]/g, ""))}
+                        placeholder="0"
+                      />
+                      <button
+                        className="btn-ghost py-1"
+                        disabled={busy || Number(disc || 0) === p.discount}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await api(`/api/boards/${board.id}/discount`, { method: "POST", json: { playerId: p.id, amount: Number(disc || 0) } });
+                            await reload();
+                          } catch (e) {
+                            alert((e as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        {p.discount ? "แก้ส่วนลด" : "ใส่ส่วนลด"}
+                      </button>
+                      {p.discount > 0 && <span className="text-muted">ใส่ 0 เพื่อยกเลิก</span>}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       className="field num w-28 py-1"

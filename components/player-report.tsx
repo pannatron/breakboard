@@ -111,8 +111,8 @@ export function PlayerReport({ data, periodLabel }: { data: Summary; periodLabel
           {data.draws
             .filter((x) => x.kind === "draw")
             .map((x) => (
-              <span key={x.id} className={`num rounded-md border px-2 py-0.5 text-sm ${x.prize_id ? "border-hit/60 bg-hit/15 text-hit" : "border-line"}`} title={slotLabel(x.slot_no, x.slots_per_row || 10)}>
-                {x.number}
+              <span key={x.id} className={`num rounded-md border px-2 py-0.5 text-sm ${x.prize_id ? "border-hit/60 bg-hit/15 text-hit" : x.number == null ? "border-gold/50 text-gold" : "border-line"}`} title={slotLabel(x.slot_no, x.slots_per_row || 10)}>
+                {x.number ?? "รอคีย์เลข"}
                 {x.prize_name ? ` · ${x.prize_name}` : ""}
               </span>
             ))}
@@ -164,8 +164,8 @@ export function PlayerReport({ data, periodLabel }: { data: Summary; periodLabel
                     .filter((x) => x.turn_id === turn.id)
                     .map((x) => (
                       <div key={x.id} className={x.prize_id ? "text-hit" : "text-muted"}>
-                        {x.kind === "last_one" ? "LAST ONE" : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
-                        {x.prize_name ? ` · ${x.prize_name}` : ""} · {resolutionLabel(!!x.prize_id, x.resolution)}
+                        {x.kind === "last_one" ? "LAST ONE" : x.number == null ? "ซื้อแล้ว · รอคีย์เลข" : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
+                        {x.prize_name ? ` · ${x.prize_name}` : ""}{x.number != null || x.kind === "last_one" ? ` · ${resolutionLabel(!!x.prize_id, x.resolution)}` : ""}
                         {x.payout ? ` (+${fmt(x.payout)})` : ""}
                       </div>
                     ))}

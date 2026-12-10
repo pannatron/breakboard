@@ -9,6 +9,7 @@ export type LedgerPlayer = {
   charges: number;
   list: number;
   saved: number;
+  discount: number;
   payouts: number;
   paid: number;
   owed: number;
@@ -16,7 +17,7 @@ export type LedgerPlayer = {
   buybacks: number;
   sellbacks: number;
   hits: { prize_name: string; prize_value: number; number: number | null; kind: string; resolution: string; payout: number }[];
-  numbers: { slot: number; number: number; prize: string | null }[];
+  numbers: { slot: number | null; number: number; prize: string | null }[];
 };
 
 export type Ledger = {

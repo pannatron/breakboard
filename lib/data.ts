@@ -215,7 +215,8 @@ export async function findOrCreatePlayer(input: { id?: number | null; name?: str
 export type TurnInput = {
   boardId: number;
   player: { id?: number | null; name?: string | null };
-  draws: { slotNo: number; number: number; resolution: Resolution; sellbackPct?: number | null }[];
+  // slotNo/number null = bought now, envelope and number keyed in later (see fillDraw).
+  draws: { slotNo: number | null; number: number | null; resolution: Resolution; sellbackPct?: number | null }[];
   chargedAmount?: number | null;
   note?: string | null;
   lastOne?: { resolution: Resolution; sellbackPct?: number | null } | null;
@@ -236,18 +237,20 @@ export async function createTurn(input: TurnInput) {
   const seenSlots = new Set<number>();
   const seenNumbers = new Set<number>();
   input.draws.forEach((d, i) => {
+    if (d.slotNo == null && d.number == null) return; // pending: keyed in later
     const row = `รายการที่ ${i + 1}`;
     for (const [label, v] of [
       ["ตำแหน่งซอง", d.slotNo],
       ["เลข", d.number],
     ] as const) {
-      if (!Number.isInteger(v) || v < 1 || v > board.total_sp)
+      if (v == null || !Number.isInteger(v) || v < 1 || v > board.total_sp)
         throw new AppError(`${row}: ${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
     }
-    if (usedSlots.has(d.slotNo) || seenSlots.has(d.slotNo)) throw new AppError(`${row}: ${slotLabel(d.slotNo, per)} ถูกเปิดไปแล้ว`);
-    if (usedNumbers.has(d.number) || seenNumbers.has(d.number)) throw new AppError(`${row}: เลข ${d.number} ออกไปแล้ว`);
-    seenSlots.add(d.slotNo);
-    seenNumbers.add(d.number);
+    const slotNo = d.slotNo!, number = d.number!;
+    if (usedSlots.has(slotNo) || seenSlots.has(slotNo)) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+    if (usedNumbers.has(number) || seenNumbers.has(number)) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
+    seenSlots.add(slotNo);
+    seenNumbers.add(number);
   });
 
   const player = await findOrCreatePlayer(input.player);
@@ -266,6 +269,14 @@ export async function createTurn(input: TurnInput) {
 
   try {
     for (const d of input.draws) {
+      if (d.slotNo == null || d.number == null) {
+        await q(
+          `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value)
+           VALUES ($1,$2,$3,'draw',NULL,NULL,NULL,$4,NULL,0,0)`,
+          [board.id, turnId, player.id, d.resolution === "buyback" ? "buyback" : "keep"]
+        );
+        continue;
+      }
       const prize = prizes.find((p) => !p.is_last_one && p.number === d.number) || null;
       const resolution: Resolution = prize
         ? d.resolution === "sellback"
@@ -306,12 +317,13 @@ export async function createTurn(input: TurnInput) {
   }
 
   const hits = input.draws
-    .map((d) => prizes.find((p) => !p.is_last_one && p.number === d.number))
+    .map((d) => (d.number == null ? undefined : prizes.find((p) => !p.is_last_one && p.number === d.number)))
     .filter(Boolean) as Prize[];
+  const pendingN = input.draws.filter((d) => d.number == null).length;
   await audit(
     "turn.create",
-    `${player.name} จุ่ม ${n} SP ที่ "${board.name}" จ่าย ${charged.toLocaleString()} บาท` +
-      (hits.length ? ` · โดน ${hits.map((h) => `#${h.number} ${h.name}`).join(", ")}` : " · ไม่โดนรางวัล") +
+    `${player.name} ${pendingN === n ? "ซื้อ" : "จุ่ม"} ${n} SP ที่ "${board.name}" จ่าย ${charged.toLocaleString()} บาท` +
+      (pendingN === n ? " · รอคีย์เลข" : hits.length ? ` · โดน ${hits.map((h) => `#${h.number} ${h.name}`).join(", ")}` : " · ไม่โดนรางวัล") +
       (lastOneAwarded ? " · ได้ LAST ONE" : ""),
     { boardId: board.id, playerId: player.id, detail: { turnId, input, price, charged } }
   );
@@ -348,11 +360,45 @@ export async function recomputeCharges(boardId: number, playerId: number) {
   for (const t of turns) {
     const before = priceFor(cum, board.price_per_sp, board.promos || []);
     const after = priceFor(cum + t.sp_count, board.price_per_sp, board.promos || []);
-    const charged = after.best - before.best;
+    // A manual discount (ส่วนลดพิเศษ) stays on its turn when the deal price is recomputed.
+    const charged = Math.max(0, after.best - before.best - (t.discount || 0));
     if (charged !== t.charged_amount || after.label !== t.promo_label)
       await q(`UPDATE turns SET charged_amount=$1, promo_label=$2 WHERE id=$3`, [charged, after.label, t.id]);
     cum += t.sp_count;
   }
+}
+
+/** Set a player's extra discount on a board (total, in baht). It is kept on their latest turn. */
+export async function setDiscount(boardId: number, playerId: number, amount: number) {
+  const value = Math.max(0, Math.round(Number(amount) || 0));
+  const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
+  if (!board) throw new AppError("ไม่พบกระดาน", 404);
+  const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
+  if (!turns.length) throw new AppError("ผู้เล่นคนนี้ยังไม่ได้จุ่มกระดานนี้");
+  const sp = turns.reduce((n, t) => n + t.sp_count, 0);
+  const full = priceFor(sp, board.price_per_sp, board.promos || []).best;
+  if (value > full) throw new AppError(`ส่วนลดเกินค่าจุ่ม (${full.toLocaleString()} บาท)`);
+  const lastTurn = turns[turns.length - 1];
+  // The latest turn must be able to absorb it; spread the rest backwards if needed.
+  let left = value;
+  const perTurn = new Map<number, number>();
+  let cum = sp;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    const price = priceFor(cum, board.price_per_sp, board.promos || []).best - priceFor(cum - t.sp_count, board.price_per_sp, board.promos || []).best;
+    const take = Math.min(left, price);
+    perTurn.set(t.id, take);
+    left -= take;
+    cum -= t.sp_count;
+  }
+  for (const t of turns) await q(`UPDATE turns SET discount=$1 WHERE id=$2`, [perTurn.get(t.id) || 0, t.id]);
+  await recomputeCharges(boardId, playerId);
+  const player = await q1(`SELECT name FROM players WHERE id=$1`, [playerId]);
+  await audit("discount.set", `${player?.name}: ส่วนลดพิเศษ ${value.toLocaleString()} บาท ที่ "${board.name}"`, {
+    boardId,
+    playerId,
+    detail: { amount: value, lastTurnId: lastTurn.id },
+  });
 }
 
 /* ---------------- Credit: payments & balances ---------------- */
@@ -401,6 +447,7 @@ export async function boardLedger(boardId: number) {
        COALESCE((SELECT SUM(sp_count) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS sp,
        COALESCE((SELECT SUM(charged_amount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS charges,
        COALESCE((SELECT SUM(list_amount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS list,
+       COALESCE((SELECT SUM(discount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS discount,
        COALESCE((SELECT SUM(payout) FROM draws d WHERE d.board_id=$1 AND d.player_id=p.id AND NOT d.voided),0)::int AS payouts,
        COALESCE((SELECT SUM(amount) FROM payments pm WHERE pm.board_id=$1 AND pm.player_id=p.id AND NOT pm.voided),0)::int AS paid
      FROM players p
@@ -424,13 +471,13 @@ export async function boardLedger(boardId: number) {
         const mine = draws.filter((d) => d.player_id === p.id);
         return {
           ...p,
-          saved: p.list - p.charges,
+          saved: p.list - p.charges - p.discount, // deal savings only; the manual discount is shown on its own
           owed: p.charges - p.payouts - p.paid,
           hits: mine.filter((d) => d.prize_name),
           keptCards: mine.filter((d) => !d.prize_name && d.resolution === "keep").length,
           buybacks: mine.filter((d) => d.resolution === "buyback").length,
           sellbacks: mine.filter((d) => d.resolution === "sellback").length,
-          numbers: mine.filter((d) => d.kind === "draw").map((d) => ({ slot: d.slot_no, number: d.number, prize: d.prize_name })),
+          numbers: mine.filter((d) => d.kind === "draw" && d.number != null).map((d) => ({ slot: d.slot_no, number: d.number, prize: d.prize_name })),
         };
       })
       .sort((a, b) => b.owed - a.owed),
@@ -460,6 +507,49 @@ export async function updateDrawResolution(drawId: number, resolution: Resolutio
     `${player?.name}: เปลี่ยน${prize ? `รางวัล "${prize.name}"` : ` เลข ${d.number}`} เป็น ${res}${pctUsed ? ` ${pctUsed}%` : ""} (จ่าย ${eco.payout.toLocaleString()} บาท)`,
     { boardId: d.board_id, playerId: d.player_id, detail: { drawId, before: d.resolution, after: res, pctUsed } }
   );
+}
+
+/** Key in the envelope and number for an SP that was bought earlier ("ซื้อก่อน คีย์เลขทีหลัง"). */
+export async function fillDraw(drawId: number, input: { slotNo: number; number: number; resolution?: Resolution | null }) {
+  const d = await q1(`SELECT * FROM draws WHERE id=$1`, [drawId]);
+  if (!d) throw new AppError("ไม่พบรายการ", 404);
+  if (d.voided) throw new AppError("รายการนี้ถูกยกเลิกแล้ว");
+  if (d.number != null) throw new AppError("ซองนี้คีย์เลขไปแล้ว");
+  const { board, prizes, draws } = await loadBoard(d.board_id);
+  const per = perRow(board);
+  const { slotNo, number } = input;
+  for (const [label, v] of [
+    ["ตำแหน่งซอง", slotNo],
+    ["เลข", number],
+  ] as const)
+    if (!Number.isInteger(v) || v < 1 || v > board.total_sp) throw new AppError(`${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
+  const live = draws.filter((x) => !x.voided && x.kind === "draw");
+  if (live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+  if (live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
+  const prize = prizes.find((p) => !p.is_last_one && p.number === number) || null;
+  const wanted = input.resolution ?? d.resolution;
+  const resolution: Resolution = prize ? "keep" : wanted === "buyback" ? "buyback" : "keep";
+  const eco = drawEconomics(board, prize ? prize.value : null, resolution, null);
+  try {
+    await q(`UPDATE draws SET slot_no=$1, number=$2, prize_id=$3, resolution=$4, sellback_pct=NULL, payout=$5, goods_value=$6 WHERE id=$7`, [
+      slotNo,
+      number,
+      prize?.id ?? null,
+      resolution,
+      eco.payout,
+      eco.goods,
+      drawId,
+    ]);
+  } catch {
+    throw new AppError("ซองหรือเลขซ้ำกับรายการที่เพิ่งบันทึก ลองโหลดหน้าใหม่", 409);
+  }
+  const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
+  await audit(
+    "draw.fill",
+    `${player?.name}: คีย์ ${slotLabel(slotNo, per)} → เลข ${number}${prize ? ` · โดน ${prize.name}` : " · ไม่โดนรางวัล"} ที่ "${board.name}"`,
+    { boardId: board.id, playerId: d.player_id, detail: { drawId, slotNo, number } }
+  );
+  return { hit: prize ? { name: prize.name, value: prize.value } : null };
 }
 
 /* ---------------- Summaries & reports ---------------- */

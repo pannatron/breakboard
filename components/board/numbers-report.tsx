@@ -8,7 +8,7 @@ export function NumbersReport({ data }: { data: BoardData }) {
   const { board, prizes, draws, turns } = data;
   const per = perRow(board);
   const [copied, setCopied] = useState(false);
-  const live = draws.filter((d) => !d.voided && d.kind === "draw");
+  const live = draws.filter((d) => !d.voided && d.kind === "draw" && d.number != null);
   const byNumber = useMemo(() => new Map(live.map((d) => [d.number!, d])), [live]);
   const nameByTurn = useMemo(() => new Map(turns.map((t) => [t.id, t.player_name])), [turns]);
   const prizeByNumber = new Map(prizes.filter((p) => !p.is_last_one).map((p) => [p.number!, p]));

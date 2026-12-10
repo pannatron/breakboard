@@ -33,6 +33,8 @@ export function EntryGrid({
   const [focusSlot, setFocusSlot] = useState<number | null>(null);
   const [quick, setQuick] = useState({ name: "", row: "", env: "", number: "" });
   const [quickMsg, setQuickMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const [buyQty, setBuyQty] = useState("");
+  const [fill, setFill] = useState<Record<number, { row: string; env: string; number: string }>>({});
   const qEnv = useRef<HTMLInputElement | null>(null);
   const qName = useRef<HTMLInputElement | null>(null);
   const nameRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -54,7 +56,21 @@ export function EntryGrid({
   const lastOne = live.find((d) => d.kind === "last_one");
   const maxRowCount = Math.ceil(total / per);
 
-  const recent = [...live].filter((d) => d.kind === "draw").sort((a, b) => b.id - a.id);
+  const recent = [...live].filter((d) => d.kind === "draw").sort((a, b) => {
+    // Bought-but-not-keyed rows stay on top until their numbers are in.
+    const pa = a.number == null ? 1 : 0, pb = b.number == null ? 1 : 0;
+    return pb - pa || b.id - a.id;
+  });
+  const pending = useMemo(() => live.filter((d) => d.kind === "draw" && d.number == null).sort((a, b) => a.id - b.id), [live]);
+  const pendingByName = useMemo(() => {
+    const m = new Map<string, Draw[]>();
+    for (const d of pending) {
+      const n = nameByTurn.get(d.turn_id) || "";
+      m.set(n, [...(m.get(n) || []), d]);
+    }
+    return m;
+  }, [pending, nameByTurn]);
+  const soldCount = live.filter((d) => d.kind === "draw").length;
   const nextOpen = (after: number) => {
     for (let s = after + 1; s <= total; s++) if (!bySlot.has(s)) return s;
     for (let s = 1; s < after; s++) if (!bySlot.has(s)) return s;
@@ -100,6 +116,24 @@ export function EntryGrid({
     const hit = prizeByNumber.has(number);
     setSaving(slot);
     setErrors((e) => ({ ...e, [slot]: "" }));
+    const waiting = pendingByName.get(name);
+    if (override && waiting?.length) {
+      try {
+        await api(`/api/draws/${waiting[0].id}`, { method: "PATCH", json: { slotNo: slot, number, resolution: hit ? "keep" : missDefault } });
+        await reload();
+        setLastName(name);
+        const left = waiting.length - 1;
+        setQuickMsg({
+          text: `คีย์เลขให้ ${name}: ${maxRowCount > 1 ? `แถว ${fromSlot(slot, per).row} ซอง ${fromSlot(slot, per).env}` : `ซอง ${slot}`} → เลข ${number}${hit ? ` 🎉 ${prizeByNumber.get(number)!.name}` : ""}${left ? ` · ยังรอคีย์อีก ${left} ซอง` : " · คีย์ครบแล้ว"}`,
+          bad: false,
+        });
+      } catch (e) {
+        setQuickMsg({ text: (e as Error).message, bad: true });
+      } finally {
+        setSaving(null);
+      }
+      return;
+    }
     try {
       const res = await api<{ board: BoardData }>(`/api/boards/${board.id}/turns`, {
         method: "POST",
@@ -133,6 +167,59 @@ export function EntryGrid({
     }
   };
 
+  const buy = async () => {
+    const name = quick.name.trim();
+    const n = Number(buyQty);
+    if (!name) {
+      setQuickMsg({ text: "ใส่ชื่อผู้เล่นก่อน", bad: true });
+      return qName.current?.focus();
+    }
+    if (!n) return setQuickMsg({ text: "ใส่จำนวนจุ่มที่ซื้อ", bad: true });
+    if (n > total - soldCount) return setQuickMsg({ text: `กระดานเหลือแค่ ${total - soldCount} ซอง`, bad: true });
+    setSaving(-1);
+    try {
+      const res = await api<{ board: BoardData }>(`/api/boards/${board.id}/turns`, {
+        method: "POST",
+        json: { player: { name }, draws: Array.from({ length: n }, () => ({ slotNo: null, number: null, resolution: missDefault })) },
+      });
+      onSaved(res.board);
+      setLastName(name);
+      setBuyQty("");
+      setQuickMsg({ text: `บันทึกแล้ว: ${name} ซื้อ ${n} จุ่ม · คีย์ซอง+เลขทีหลังได้ที่แถบเดิม (ใส่ชื่อ ${name}) หรือในตารางด้านล่าง`, bad: false });
+    } catch (e) {
+      setQuickMsg({ text: (e as Error).message, bad: true });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const fillRow = async (d: Draw) => {
+    const f = fill[d.id] || { row: "", env: "", number: "" };
+    const env = Number(f.env), number = Number(f.number);
+    const row = f.row ? Number(f.row) : null;
+    if (!env || !number) return setErrors((x) => ({ ...x, [-d.id]: "ใส่ซองกับเลข" }));
+    const slot = row ? (row - 1) * per + env : env;
+    const err =
+      slot > total || (row && (row > maxRowCount || env > per))
+        ? `กระดานมี ${maxRowCount} แถว แถวละ ${per} ซอง`
+        : bySlot.has(slot)
+          ? `${fromSlotText(slot, per)} เปิดไปแล้ว`
+          : numberError(number);
+    if (err) return setErrors((x) => ({ ...x, [-d.id]: err }));
+    try {
+      await api(`/api/draws/${d.id}`, { method: "PATCH", json: { slotNo: slot, number } });
+      setFill((x) => {
+        const c = { ...x };
+        delete c[d.id];
+        return c;
+      });
+      setErrors((x) => ({ ...x, [-d.id]: "" }));
+      await reload();
+    } catch (e) {
+      setErrors((x) => ({ ...x, [-d.id]: (e as Error).message }));
+    }
+  };
+
   const changeResolution = async (d: Draw, resolution: Resolution) => {
     let sellbackPct: number | null = null;
     if (resolution === "sellback") {
@@ -147,7 +234,7 @@ export function EntryGrid({
   const remove = async (d: Draw) => {
     const t = turns.find((x) => x.id === d.turn_id);
     const many = (t?.sp_count || 1) > 1;
-    if (!confirm(`ลบ ${fromSlotText(d.slot_no!, per)} → เลข ${d.number} ของ ${nameByTurn.get(d.turn_id)}?${many ? `\n(รายการนี้บันทึกพร้อมกัน ${t!.sp_count} ซอง จะถูกลบทั้งชุด)` : ""}`))
+    if (!confirm(`ลบ ${d.number == null ? "ซองที่รอคีย์เลข" : `${fromSlotText(d.slot_no!, per)} → เลข ${d.number}`} ของ ${nameByTurn.get(d.turn_id)}?${many ? `\n(รายการนี้บันทึกพร้อมกัน ${t!.sp_count} ซอง จะถูกลบทั้งชุด)` : ""}`))
       return;
     await api(`/api/turns/${d.turn_id}/void`, { method: "POST", json: { reason: "ลบจากตาราง" } }).catch((e) => alert(e.message));
     reload();
@@ -182,7 +269,9 @@ export function EntryGrid({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-semibold">คีย์การจุ่ม</h2>
-          <p className="text-xs text-muted">{bySlot.size}/{total} ซองเปิดแล้ว</p>
+          <p className="text-xs text-muted">
+            ขายแล้ว {soldCount}/{total} ซอง{pending.length ? <span className="text-gold"> · รอคีย์เลข {pending.length}</span> : null}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1 text-muted">
@@ -271,6 +360,48 @@ export function EntryGrid({
               <span className="text-muted">กด Enter เพื่อบันทึก · ชื่อกับแถวจะค้างไว้ให้ คนเดิมจุ่มต่อพิมพ์แค่ ซอง + เลข · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})</span>
             )}
           </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gold/30 pt-3">
+            <span className="text-sm font-semibold">ซื้อไว้ก่อน คีย์เลขทีหลัง:</span>
+            <span className="text-sm text-muted">{quick.name.trim() || "(ใส่ชื่อในช่องด้านบน)"} ซื้อ</span>
+            <input
+              inputMode="numeric"
+              className="field num w-20 text-center"
+              placeholder="3"
+              value={buyQty}
+              onChange={(e) => {
+                setQuickMsg(null);
+                setBuyQty(e.target.value.replace(/\D/g, ""));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  buy();
+                }
+              }}
+            />
+            <span className="text-sm text-muted">จุ่ม</span>
+            <button type="button" className="btn-ghost border-gold/60 text-gold" disabled={saving !== null} onClick={buy}>
+              บันทึกยอดซื้อ
+            </button>
+          </div>
+          {pendingByName.size > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted">รอคีย์เลข (กดชื่อเพื่อคีย์ต่อ):</span>
+              {[...pendingByName.entries()].map(([n, list]) => (
+                <button
+                  key={n}
+                  type="button"
+                  className="rounded-full border border-gold/60 bg-gold/15 px-2.5 py-1 font-semibold text-gold"
+                  onClick={() => {
+                    setQuick((q) => ({ ...q, name: n }));
+                    setTimeout(() => qEnv.current?.focus(), 30);
+                  }}
+                >
+                  {n} · {list.length} ซอง
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <datalist id="bb-players">
@@ -294,6 +425,45 @@ export function EntryGrid({
           </thead>
           <tbody>
             {recent.map((d) => {
+              if (d.number == null) {
+                const f = fill[d.id] || { row: "", env: "", number: "" };
+                const set = (k: "row" | "env" | "number", v: string) => setFill((x) => ({ ...x, [d.id]: { ...f, [k]: v.replace(/\D/g, "") } }));
+                const box = (k: "row" | "env" | "number", ph: string, w: string) => (
+                  <input
+                    inputMode="numeric"
+                    className={`num rounded-md border border-gold/50 bg-panel2 px-1.5 py-1 text-center text-sm ${w}`}
+                    placeholder={ph}
+                    value={f[k]}
+                    onChange={(e) => set(k, e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && fillRow(d)}
+                  />
+                );
+                return (
+                  <tr key={d.id} className="border-t border-line/60 bg-gold/5">
+                    <td className="px-2 py-1.5" colSpan={1}>
+                      <div className="flex items-center gap-1">
+                        {maxRowCount > 1 && box("row", "แถว", "w-12")}
+                        {box("env", "ซอง", "w-12")}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5">{nameByTurn.get(d.turn_id)}</td>
+                    <td className="px-2 py-1.5">{box("number", "เลข", "w-14")}</td>
+                    <td className="px-2 py-1.5 text-xs" colSpan={2}>
+                      <div className="flex items-center gap-2">
+                        <button className="btn-gold px-2 py-1 text-xs" onClick={() => fillRow(d)}>
+                          บันทึกเลข
+                        </button>
+                        <span className={errors[-d.id] ? "text-hit" : "font-semibold text-gold"}>{errors[-d.id] || "ซื้อแล้ว · รอคีย์เลข"}</span>
+                      </div>
+                    </td>
+                    <td className="px-1">
+                      <button className="text-xs text-muted hover:text-hit" title="ลบรายการนี้" onClick={() => remove(d)}>
+                        ✕
+                      </button>
+                    </td>
+                  </tr>
+                );
+              }
               const prize = d.prize_id ? prizeById.get(d.prize_id) : null;
               const { row, env } = fromSlot(d.slot_no!, per);
               return (

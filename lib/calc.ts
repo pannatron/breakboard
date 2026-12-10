@@ -155,6 +155,9 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const spDraws = liveDraws.filter((d) => d.kind === "draw");
   const soldSp = spDraws.length;
   const remainingSp = Math.max(0, board.total_sp - soldSp);
+  // Bought but number not keyed yet: still unknown, so they share the remaining prizes with unsold SP.
+  const pendingSp = spDraws.filter((d) => d.number == null).length;
+  const unrevealed = remainingSp + pendingSp;
   const revenue = liveTurns.reduce((s, t) => s + t.charged_amount, 0);
   const listRevenue = liveTurns.reduce((s, t) => s + t.list_amount, 0);
   const payouts = liveDraws.reduce((s, d) => s + d.payout, 0);
@@ -169,7 +172,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const hitPrizes = regular.filter((p) => hitIds.has(p.id));
   const remainingPrizeValue = remainingPrizes.reduce((s, p) => s + p.value, 0);
   const lastOneValue = lastOne && !lastOneGiven ? lastOne.value : 0;
-  const remainingMisses = Math.max(0, remainingSp - remainingPrizes.length);
+  const remainingMisses = Math.max(0, unrevealed - remainingPrizes.length);
   const missCost = Math.max(board.buyback_amount, board.base_card_cost);
 
   const conservativePrice = minEffectivePrice(board);
@@ -190,12 +193,12 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
 
   const bigThreshold = board.price_per_sp * 3;
   const bigRemaining = remainingPrizes.filter((p) => p.value >= bigThreshold);
-  const hitChanceNext = remainingSp ? remainingPrizes.length / remainingSp : 0;
-  const bigChanceNext = remainingSp ? bigRemaining.length / remainingSp : 0;
+  const hitChanceNext = unrevealed ? remainingPrizes.length / unrevealed : 0;
+  const bigChanceNext = unrevealed ? bigRemaining.length / unrevealed : 0;
 
   // Player expected value per SP (market value of prizes + buyback for misses).
-  const playerEvPerSp = remainingSp
-    ? (remainingPrizeValue + remainingMisses * board.buyback_amount + lastOneValue) / remainingSp
+  const playerEvPerSp = unrevealed
+    ? (remainingPrizeValue + remainingMisses * board.buyback_amount + lastOneValue) / unrevealed
     : 0;
   const playerEvRatio = board.price_per_sp ? playerEvPerSp / board.price_per_sp : 0;
 
@@ -238,6 +241,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   return {
     soldSp,
     remainingSp,
+    pendingSp,
     revenue,
     listRevenue,
     discounts: listRevenue - revenue,
