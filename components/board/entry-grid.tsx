@@ -380,6 +380,19 @@ export function EntryGrid({
               }}
             />
             <span className="text-sm text-muted">จุ่ม</span>
+            {[3, 5, 10].map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${buyQty === String(k) ? "border-gold bg-gold text-ink" : "border-line"}`}
+                onClick={() => {
+                  setQuickMsg(null);
+                  setBuyQty(String(k));
+                }}
+              >
+                {k}
+              </button>
+            ))}
             <button type="button" className="btn-ghost border-gold/60 text-gold" disabled={saving !== null} onClick={buy}>
               บันทึกยอดซื้อ
             </button>
