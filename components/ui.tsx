@@ -56,7 +56,7 @@ export function Badge({ children, tone = "muted" }: { children: ReactNode; tone?
     hit: "bg-hit/15 text-hit border-hit/40",
     good: "bg-good/15 text-good border-good/40",
   }[tone];
-  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${cls}`}>{children}</span>;
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${cls}`}>{children}</span>;
 }
 
 export function ErrorBox({ error }: { error: string | null }) {
@@ -98,4 +98,27 @@ export function MonthPicker({ value, onChange, allowAll }: { value: string; onCh
       ))}
     </select>
   );
+}
+
+/** Who owes whom, at a glance: solid colour blocks so they stand out on the dark theme. */
+export function BalanceBadge({ owed, size = "md" }: { owed: number; size?: "sm" | "md" | "lg" }) {
+  const amt = Math.abs(Math.round(owed)).toLocaleString("th-TH");
+  const pad = size === "lg" ? "px-4 py-2" : size === "sm" ? "px-2.5 py-1" : "px-3 py-1.5";
+  const num = size === "lg" ? "text-2xl" : size === "sm" ? "text-base" : "text-lg";
+  const box = `inline-flex flex-col items-end rounded-lg ${pad} leading-tight shadow-sm`;
+  if (owed > 0)
+    return (
+      <span className={`${box} bg-gold text-ink`}>
+        <span className="text-xs font-bold">ลูกค้าค้างจ่าย</span>
+        <span className={`num font-extrabold ${num}`}>{amt} ฿</span>
+      </span>
+    );
+  if (owed < 0)
+    return (
+      <span className={`${box} bg-good text-ink`}>
+        <span className="text-xs font-bold">ร้านต้องจ่ายคืน</span>
+        <span className={`num font-extrabold ${num}`}>{amt} ฿</span>
+      </span>
+    );
+  return <span className={`${box} border border-line bg-panel2 text-sm font-semibold text-white`}>เคลียร์แล้ว ✓</span>;
 }

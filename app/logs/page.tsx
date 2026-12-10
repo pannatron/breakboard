@@ -56,7 +56,7 @@ function Logs() {
             <div key={l.id} className="px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-baseline gap-x-3">
                 <span className="num w-32 shrink-0 text-xs text-muted">{thaiDate(l.at)}</span>
-                <span className={`w-28 shrink-0 font-mono text-[11px] ${TONE[l.action] || "text-muted"}`}>{l.action}</span>
+                <span className={`w-28 shrink-0 font-mono text-xs ${TONE[l.action] || "text-muted"}`}>{l.action}</span>
                 <span className="flex-1">{l.summary}</span>
                 <span className="flex gap-2 text-xs">
                   {l.board_id && (
@@ -77,7 +77,7 @@ function Logs() {
                 </span>
               </div>
               {open === l.id && (
-                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-panel2 p-2 text-[11px] text-muted">{JSON.stringify(l.detail, null, 2)}</pre>
+                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-panel2 p-2 text-xs text-muted">{JSON.stringify(l.detail, null, 2)}</pre>
               )}
             </div>
           ))}

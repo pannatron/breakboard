@@ -8,6 +8,7 @@ export type Board = {
   status: "open" | "closed";
   price_per_sp: number;
   total_sp: number;
+  slots_per_row: number;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -57,6 +58,16 @@ export type Turn = {
   note: string | null;
   voided: boolean;
   created_at: string;
+};
+
+/** Envelope position: slot_no 1..N is stored; staff talk in "row R, envelope E". */
+export const perRow = (b: { slots_per_row?: number | null }) => Math.max(1, b.slots_per_row || 10);
+export const toSlot = (row: number, env: number, per: number) => (row - 1) * per + env;
+export const fromSlot = (slot: number, per: number) => ({ row: Math.floor((slot - 1) / per) + 1, env: ((slot - 1) % per) + 1 });
+export const slotLabel = (slot: number | null | undefined, per: number) => {
+  if (slot == null) return "-";
+  const { row, env } = fromSlot(slot, per);
+  return `แถว ${row} ซอง ${env}`;
 };
 
 export const fmt = (n: number | null | undefined) =>
@@ -286,3 +297,93 @@ export const resolutionLabel = (hit: boolean, r: Resolution) =>
     : r === "buyback"
       ? "Buyback"
       : "รับการ์ด PSA 10";
+
+/* ---------------- Owner's mid-board advisor ---------------- */
+
+/** P(at least one of `good` special slots is drawn within the next k of `total` remaining). */
+function chanceAny(total: number, good: number, k: number) {
+  if (good <= 0 || k <= 0) return 0;
+  if (k > total - good) return 1;
+  let none = 1;
+  for (let i = 0; i < k; i++) none *= (total - good - i) / (total - i);
+  return 1 - none;
+}
+
+export type Advice = ReturnType<typeof advise>;
+
+/**
+ * What happens if the shop stops now vs keeps selling, using poster values as the cost of prizes.
+ * Stopping now: the shop keeps every unopened card, so profit stays at today's figure.
+ */
+export function advise(board: Board, s: BoardStats) {
+  const R = s.remainingSp;
+  const p = s.conservativePrice;
+  const missCost = Math.max(board.buyback_amount, board.base_card_cost);
+  const lastOneValue = s.lastOne && !s.lastOneGiven ? s.lastOne.value : 0;
+  const prizeVals = s.remainingPrizes.map((x) => x.value).sort((a, b) => b - a);
+  const misses = Math.max(0, R - prizeVals.length);
+  const remainingCost = prizeVals.reduce((a, b) => a + b, 0) + misses * missCost + lastOneValue;
+  const avgCost = R ? remainingCost / R : 0;
+  const marginPerSp = p - avgCost;
+  const big = s.remainingPrizes.filter((x) => x.value >= s.bigThreshold);
+
+  // Worst case after k more sales: the most expensive remaining envelopes come out first.
+  const costsDesc = [...prizeVals, ...Array(misses).fill(missCost)];
+  const worstAfter = (k: number) => s.pnl + k * p - costsDesc.slice(0, k).reduce((a, b) => a + b, 0) - (k === R ? lastOneValue : 0);
+  const expectedAfter = (k: number) => s.pnl + k * marginPerSp;
+
+  const ks = [5, 10, 20, 30, 50].filter((k) => k < R);
+  if (R > 0) ks.push(R);
+  const scenarios = ks.map((k) => ({
+    k,
+    expected: expectedAfter(k),
+    worst: worstAfter(k),
+    bigChance: chanceAny(R, big.length, k),
+  }));
+
+  let breakEvenSp: number | null = null;
+  if (s.pnl < 0 && marginPerSp > 0) {
+    const k = Math.ceil(-s.pnl / marginPerSp);
+    breakEvenSp = k <= R ? k : null;
+  }
+  // Lowest per-SP price at which the rest of the board still pays for itself on average.
+  const floorPrice = Math.ceil(avgCost / 100) * 100;
+
+  type Tone = "go" | "promo" | "stop" | "done";
+  let tone: Tone = "go";
+  let headline = "";
+  const tips: string[] = [];
+  if (R === 0) {
+    tone = "done";
+    headline = "ขายหมดกระดานแล้ว";
+  } else if (marginPerSp <= 0) {
+    tone = "stop";
+    headline = "ขายต่อมีแนวโน้มขาดทุน: มูลค่ารางวัลที่เหลือสูงกว่าราคาขาย";
+    tips.push(`ถ้าปิดตอนนี้ ร้านเก็บการ์ดที่เหลือไว้ กำไรอยู่ที่ ${fmt(s.pnl)} บาท`);
+    tips.push(`ถ้าขายต่อจนหมด คาดว่าจะได้ ${fmt(expectedAfter(R))} บาท (แย่ลง ${fmt(-R * marginPerSp)})`);
+    tips.push(`ถ้าจะขายต่อ ควรตั้งราคาไม่ต่ำกว่า ${fmt(floorPrice)}/SP หรือเติมซองไม่โดนเพิ่ม`);
+  } else if (s.pnl < 0) {
+    tone = "go";
+    headline = big.length ? `ขายต่อ: รางวัลใหญ่ยังอยู่ ${big.length} ใบ ตอนนี้กระดานน่าเล่น` : "ขายต่อ: ยังไม่คืนทุน แต่ขายต่อคุ้มโดยเฉลี่ย";
+    if (breakEvenSp) tips.push(`คาดว่าขายอีกประมาณ ${breakEvenSp} ซองจะกลับมาคุ้มทุน (เฉลี่ยกำไร ${fmt(marginPerSp)}/ซอง)`);
+    tips.push(`ถ้าขายจนหมด คาดว่ากำไร ${fmt(expectedAfter(R))} บาท`);
+    if (big.length) tips.push("อย่าเพิ่งจัดโปรลดราคา: ช่วงที่รางวัลใหญ่ยังไม่ออก ผู้เล่นได้เปรียบอยู่แล้ว เน้นโปรโมตว่ารางวัลใหญ่ยังอยู่");
+    tips.push("ถ้าปิดตอนนี้จะขาดทุนจริง เพราะรางวัลที่ออกไปแล้วยังไม่ถูกชดเชย");
+  } else if (s.heat === "cold") {
+    tone = "promo";
+    headline = "มีกำไรแล้ว แต่รางวัลดีออกไปเยอะ กระดานจะขายยากขึ้น";
+    tips.push(`ปิดตอนนี้ได้กำไร ${fmt(s.pnl)} บาท · ขายต่อจนหมดคาดว่า ${fmt(expectedAfter(R))} บาท`);
+    tips.push(`จัดโปรเคลียร์ได้: ลดได้ถึงประมาณ ${fmt(floorPrice)}/SP โดยเฉลี่ยยังไม่ขาดทุนกับซองที่เหลือ`);
+    if (lastOneValue) tips.push(`ชู LAST ONE (${fmt(lastOneValue)}) เพื่อดึงคนมาเก็บซองท้ายๆ`);
+  } else {
+    tone = "go";
+    headline = "ขายต่อได้ตามปกติ: มีกำไรแล้ว และซองที่เหลือยังคุ้ม";
+    tips.push(`ขายต่อจนหมดคาดว่ากำไร ${fmt(expectedAfter(R))} บาท (เพิ่มอีก ${fmt(R * marginPerSp)})`);
+    if (big.length) tips.push(`รางวัลใหญ่ยังอยู่ ${big.length} ใบ: เตรียมเงินสด/การ์ดไว้ เผื่อออกติดกัน`);
+  }
+  const worstNext10 = scenarios.find((x) => x.k === Math.min(10, R));
+  if (R > 0 && worstNext10 && worstNext10.worst < 0)
+    tips.push(`กรณีแย่สุด: ถ้า ${worstNext10.k} ซองถัดไปออกรางวัลใหญ่สุดติดกัน กำไรจะเหลือ ${fmt(worstNext10.worst)} บาท`);
+
+  return { tone, headline, tips, scenarios, breakEvenSp, floorPrice, avgCost, marginPerSp, stopNow: s.pnl, sellAll: expectedAfter(R), bigLeft: big.length };
+}

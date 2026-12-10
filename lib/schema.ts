@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS boards (
   closed_at TIMESTAMPTZ
 );
 
+ALTER TABLE boards ADD COLUMN IF NOT EXISTS slots_per_row INTEGER NOT NULL DEFAULT 10;
+
 CREATE TABLE IF NOT EXISTS prizes (
   id SERIAL PRIMARY KEY,
   board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
@@ -69,6 +71,18 @@ CREATE TABLE IF NOT EXISTS draws (
 CREATE UNIQUE INDEX IF NOT EXISTS draws_board_slot ON draws(board_id, slot_no) WHERE NOT voided AND slot_no IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS draws_board_number ON draws(board_id, number) WHERE NOT voided AND number IS NOT NULL;
 CREATE INDEX IF NOT EXISTS draws_player ON draws(player_id);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id SERIAL PRIMARY KEY,
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  board_id INTEGER REFERENCES boards(id) ON DELETE SET NULL,
+  amount INTEGER NOT NULL,
+  method TEXT,
+  note TEXT,
+  voided BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payments_player ON payments(player_id);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id SERIAL PRIMARY KEY,

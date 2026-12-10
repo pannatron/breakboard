@@ -11,7 +11,7 @@ type Driver = {
   kind: "neon" | "pglite";
 };
 
-const g = globalThis as unknown as { __bbDb?: Promise<Driver> };
+const g = globalThis as unknown as { __bbDb?: Promise<Driver>; __bbSchema?: string };
 
 function splitSql(sql: string): string[] {
   return sql
@@ -53,6 +53,7 @@ async function init(): Promise<Driver> {
     };
   }
   await driver.exec(SCHEMA_SQL);
+  g.__bbSchema = SCHEMA_SQL;
   return driver;
 }
 
@@ -68,6 +69,11 @@ function db(): Promise<Driver> {
 
 export async function q<T extends Row = Row>(text: string, params: unknown[] = []): Promise<T[]> {
   const d = await db();
+  if (g.__bbSchema !== SCHEMA_SQL) {
+    // Code was hot-reloaded with a newer schema (dev): apply the additions once.
+    g.__bbSchema = SCHEMA_SQL;
+    await d.exec(SCHEMA_SQL);
+  }
   return (await d.query(text, params)) as T[];
 }
 

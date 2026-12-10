@@ -1,14 +1,16 @@
 import { handle, idParam } from "@/lib/api";
-import { loadBoard, updateBoardSettings } from "@/lib/data";
+import { boardLedger, loadBoard, updateBoardSettings } from "@/lib/data";
+
+const full = async (id: number) => ({ ...(await loadBoard(id)), ledger: await boardLedger(id) });
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return handle(async () => loadBoard(await idParam(params)));
+  return handle(async () => full(await idParam(params)));
 }
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
     const id = await idParam(params);
     await updateBoardSettings(id, await req.json());
-    return loadBoard(id);
+    return full(id);
   });
 }

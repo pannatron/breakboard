@@ -21,6 +21,7 @@ export function BoardSettings({
     name: b.name,
     price_per_sp: b.price_per_sp,
     buyback_amount: b.buyback_amount,
+    slots_per_row: b.slots_per_row || 10,
     sellback_pct: b.sellback_pct,
     base_card_cost: b.base_card_cost,
     notes: b.notes || "",
@@ -64,7 +65,7 @@ export function BoardSettings({
     }
   };
 
-  const F = ({ label, k, suffix }: { label: string; k: "price_per_sp" | "buyback_amount" | "sellback_pct" | "base_card_cost"; suffix: string }) => (
+  const F = ({ label, k, suffix }: { label: string; k: "price_per_sp" | "buyback_amount" | "sellback_pct" | "base_card_cost" | "slots_per_row"; suffix: string }) => (
     <div>
       <label className="label">{label}</label>
       <div className="relative">
@@ -92,8 +93,9 @@ export function BoardSettings({
           {F({ label: "Buyback ใบที่ไม่โดน", k: "buyback_amount", suffix: "฿" })}
           {F({ label: "รับซื้อคืนรางวัล (ค่าเริ่มต้น)", k: "sellback_pct", suffix: "%" })}
           {F({ label: "ต้นทุนการ์ดใบไม่โดน (เฉลี่ย)", k: "base_card_cost", suffix: "฿" })}
+          {F({ label: "ซองต่อแถว", k: "slots_per_row", suffix: "ซอง" })}
         </div>
-        <p className="text-[11px] text-muted">การเปลี่ยนค่าเหล่านี้มีผลกับรายการใหม่เท่านั้น รายการที่บันทึกไปแล้วคงยอดเดิมไว้</p>
+        <p className="text-xs text-muted">การเปลี่ยนค่าเหล่านี้มีผลกับรายการใหม่เท่านั้น รายการที่บันทึกไปแล้วคงยอดเดิมไว้</p>
         <div>
           <label className="label">โปรโมชัน</label>
           {form.promos.map((p, i) => (

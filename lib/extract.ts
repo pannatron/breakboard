@@ -22,6 +22,15 @@ Rules for prizes:
 - Include every prize card, big and small. Do not invent cards.
 Numbers must be plain integers without commas.`;
 
+const MULTI_PROMPT = `
+You are given SEVERAL images of the SAME board. Typically one is the promotional poster and another is a card list / price table (often a phone screenshot of a spreadsheet or doc). Combine them into ONE board:
+- The winning number of a card is the "No. X" label on the POSTER. A table column like "hit number", "#", "ลำดับ" is usually just a row/rank index, NOT the winning number. Use a table number as the winning number only if the poster shows no "No." labels at all.
+- Match each table row to a poster card: first by price (a price on the poster badge equals the table price), then by card name / Pokémon in the artwork, then by order (both are usually sorted from most to least valuable).
+- Prefer the table's card name (it is easier to read) and the table's price, especially for cards whose price is not printed on the poster.
+- Ignore quantity columns such as "total" / "จำนวน" when they are 1.
+- Board settings (price per SP, total SP, deals, buyback, LAST ONE) come from the poster.
+- Output each prize card once.`;
+
 const JSON_SCHEMA = {
   type: "object",
   properties: {
@@ -75,19 +84,77 @@ function parseJsonLoose(text: string): unknown {
   }
 }
 
+let geminiModelCache: string | null = null;
+
+/** Newest stable Flash model that supports generateContent for this API key. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function pickGeminiModel(ai: any): Promise<string> {
+  if (geminiModelCache) return geminiModelCache;
+  const names: string[] = [];
+  const pager = await ai.models.list();
+  for await (const m of pager) {
+    const actions: string[] = m.supportedActions || [];
+    if (m.name && actions.includes("generateContent")) names.push(String(m.name).replace(/^models\//, ""));
+  }
+  const ver = (n: string) => Number((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  const flash = names.filter((n) => /flash/.test(n) && !/image|tts|audio|live|embedding/.test(n));
+  const stable = flash.filter((n) => !/preview|exp/.test(n));
+  // Flash-Lite answers much faster and reads poster numbers fine; GEMINI_PREFER=full picks regular Flash.
+  const preferLite = (process.env.GEMINI_PREFER || "lite") !== "full";
+  const lite = (n: string) => Number(/lite/.test(n) !== preferLite);
+  const pool = (stable.length ? stable : flash).sort((a, b) => lite(a) - lite(b) || ver(b) - ver(a));
+  if (!pool.length) throw new Error("ไม่พบรุ่น Gemini Flash ที่ key นี้ใช้ได้ ลองตั้ง GEMINI_MODEL ในไฟล์ .env เอง");
+  geminiModelCache = pool[0];
+  console.log("[breakboard] Gemini model:", geminiModelCache);
+  return geminiModelCache;
+}
+
 export async function extractFromImage(bytes: Buffer, mimeType: string): Promise<BoardDraft> {
+  return extractFromImages([{ bytes, mimeType }]);
+}
+
+export async function extractFromImages(images: { bytes: Buffer; mimeType: string }[]): Promise<BoardDraft> {
   const provider = aiProvider();
   if (!provider) throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ ANTHROPIC_API_KEY ในไฟล์ .env");
-  const data = bytes.toString("base64");
+  const imgs = images.map((i) => ({ mimeType: i.mimeType, data: i.bytes.toString("base64") }));
+  const prompt = imgs.length > 1 ? PROMPT + MULTI_PROMPT : PROMPT;
   let raw: unknown;
   if (provider === "gemini") {
     const { GoogleGenAI } = await import("@google/genai");
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-    const res = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-flash-latest",
-      contents: [{ role: "user", parts: [{ inlineData: { mimeType, data } }, { text: PROMPT }] }],
-      config: { responseMimeType: "application/json", responseJsonSchema: JSON_SCHEMA, temperature: 0 },
-    });
+    // Reading numbers off a poster needs little reasoning: ask for the lowest thinking level the model accepts.
+    const levels = (process.env.GEMINI_THINKING || "MINIMAL,LOW").toUpperCase().split(",");
+    const call = async (model: string) => {
+      const base = { responseMimeType: "application/json", responseJsonSchema: JSON_SCHEMA, temperature: 0 };
+      const contents = [{ role: "user", parts: [...imgs.map((i) => ({ inlineData: i })), { text: prompt }] }];
+      for (const level of [...levels, "DEFAULT"]) {
+        const t0 = Date.now();
+        try {
+          const r = await ai.models.generateContent({
+            model,
+            contents,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
+          });
+          console.log(`[breakboard] ${model} thinking=${level} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+          return r;
+        } catch (e) {
+          console.log(`[breakboard] ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
+          if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw e;
+        }
+      }
+      throw new Error("unreachable");
+    };
+    const wanted = process.env.GEMINI_MODEL && process.env.GEMINI_MODEL !== "gemini-flash-latest" ? process.env.GEMINI_MODEL : null;
+    let res;
+    try {
+      res = await call(wanted || (await pickGeminiModel(ai)));
+    } catch (e) {
+      // Configured model renamed or retired: fall back to a Flash model this key can use.
+      if (!/NOT_FOUND|not found/i.test(String(e))) throw e;
+      geminiModelCache = null;
+      res = await call(await pickGeminiModel(ai));
+    }
     raw = parseJsonLoose(res.text || "");
   } else {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
@@ -99,11 +166,11 @@ export async function extractFromImage(bytes: Buffer, mimeType: string): Promise
         {
           role: "user",
           content: [
-            {
-              type: "image",
-              source: { type: "base64", media_type: mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data },
-            },
-            { type: "text", text: PROMPT },
+            ...imgs.map((i) => ({
+              type: "image" as const,
+              source: { type: "base64" as const, media_type: i.mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: i.data },
+            })),
+            { type: "text" as const, text: prompt },
           ],
         },
       ],
@@ -160,6 +227,7 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
     name: String(r.name || "กระดานใหม่").trim(),
     price_per_sp: num(r.price_per_sp),
     total_sp: total,
+    slots_per_row: num(r.slots_per_row) || 10,
     buyback_amount: num(r.buyback_amount),
     sellback_pct: num(r.sellback_pct) || 70,
     base_card_cost: num(r.base_card_cost),

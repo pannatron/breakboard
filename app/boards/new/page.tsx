@@ -8,10 +8,10 @@ type Mode = "image" | "table" | "manual";
 type Draft = BoardDraftState & { warnings?: string[] };
 
 /** Shrink large posters so the upload stays under serverless body limits. */
-async function shrinkImage(file: File, maxSide = 2200): Promise<Blob> {
+async function shrinkImage(file: File, maxSide = 1600): Promise<Blob> {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-  if (scale === 1 && file.size < 3_500_000) return file;
+  if (scale === 1 && file.size < 1_500_000) return file;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);
@@ -23,7 +23,7 @@ export default function NewBoardPage() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("image");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [images, setImages] = useState<{ file: File; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pasteText, setPasteText] = useState("");
@@ -33,33 +33,40 @@ export default function NewBoardPage() {
     api<{ ai: string | null }>("/api/config").then((c) => setAi(c.ai)).catch(() => setAi(null));
   }, []);
 
-  const readImage = useCallback(async (file: File) => {
+  const addImages = useCallback((files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    setError(null);
+    setImages((cur) => [...cur, ...imgs.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, 4));
+  }, []);
+
+  const readImages = async () => {
+    if (!images.length) return;
     setError(null);
     setBusy(true);
-    setPreview(URL.createObjectURL(file));
     try {
-      const blob = await shrinkImage(file);
       const form = new FormData();
-      form.append("file", new File([blob], file.name || "poster.jpg", { type: blob.type || file.type }));
-      const d = await api<Draft>("/api/extract/image", { method: "POST", body: form });
-      setDraft(d);
+      for (const { file } of images) {
+        const blob = await shrinkImage(file);
+        form.append("file", new File([blob], file.name || "image.jpg", { type: blob.type || file.type }));
+      }
+      setDraft(await api<Draft>("/api/extract/image", { method: "POST", body: form }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, []);
+  };
 
   // Ctrl/Cmd+V a poster screenshot straight onto the page.
   useEffect(() => {
     if (mode !== "image") return;
     const onPaste = (e: ClipboardEvent) => {
-      const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
-      if (f) readImage(f);
+      addImages([...(e.clipboardData?.files || [])]);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [mode, readImage]);
+  }, [mode, addImages]);
 
   const readTable = async (file?: File) => {
     setError(null);
@@ -131,24 +138,40 @@ export default function NewBoardPage() {
             </p>
           )}
           <label
-            className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line p-8 text-center hover:border-gold/60"
+            className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line p-6 text-center hover:border-gold/60"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              const f = e.dataTransfer.files[0];
-              if (f) readImage(f);
+              addImages([...e.dataTransfer.files]);
             }}
           >
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && readImage(e.target.files[0])} />
-            {preview ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={preview} alt="poster" className="max-h-72 rounded-lg" />
-            ) : (
-              <div className="text-4xl">🖼️</div>
-            )}
-            <div className="text-sm">{busy ? "กำลังอ่านโปสเตอร์..." : "ลากรูปมาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V"}</div>
-            <div className="text-xs text-muted">PNG / JPG · อ่านเลข No., ราคาในป้าย, ราคาต่อ SP, โปร, Buyback, LAST ONE</div>
+            <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { addImages([...(e.target.files || [])]); e.target.value = ""; }} />
+            <div className="text-3xl">🖼️</div>
+            <div className="text-sm">ลากรูปมาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 รูป)</div>
+            <div className="text-xs text-muted">ใส่ได้ทั้งโปสเตอร์และรูปตารางรายการการ์ด/ราคา ระบบจะรวมข้อมูลให้: เลขรางวัลเอาจาก No. บนโปสเตอร์ ชื่อและราคาเอาจากตาราง</div>
           </label>
+          {images.length > 0 && (
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {images.map((img, i) => (
+                  <div key={img.url} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img.url} alt="" className="h-28 rounded-lg border border-line object-cover" />
+                    <button
+                      className="absolute right-1 top-1 rounded-full bg-ink/80 px-1.5 text-xs text-white"
+                      onClick={() => setImages(images.filter((_, j) => j !== i))}
+                      disabled={busy}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button className="btn-gold" onClick={readImages} disabled={busy}>
+                {busy ? "กำลังอ่านรูป... (อาจใช้เวลาครึ่งนาที)" : `อ่านข้อมูลจาก ${images.length} รูป`}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -160,7 +183,7 @@ export default function NewBoardPage() {
             <a href="/api/template" className="inline-block text-xs text-gold underline">
               ดาวน์โหลดเทมเพลต CSV
             </a>
-            <p className="text-[11px] text-muted">
+            <p className="text-xs text-muted">
               ส่วนตั้งค่า (ไม่บังคับ): name, price_per_sp, total_sp, buyback_amount, sellback_pct, promo (เช่น 3:43500)
               <br />
               ตารางรางวัล: หัวคอลัมน์ number, name, value, last_one (หรือ เลข, การ์ด, มูลค่า)

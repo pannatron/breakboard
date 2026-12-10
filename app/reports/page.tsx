@@ -53,6 +53,7 @@ export default function ReportsPage() {
             <Stat label="จ่าย Buyback" value={baht(r.totals.buybackPaid)} sub={`${r.totals.missBuyback} ใบ (รับการ์ด ${r.totals.missKeep})`} />
             <Stat label="รับซื้อคืนรางวัล" value={baht(r.totals.sellbackPaid)} sub={`${r.totals.hitSellback} ใบ (รับการ์ด ${r.totals.hitKeep})`} />
             <Stat label="มูลค่าการ์ดที่ออกไป" value={baht(r.totals.goods)} />
+            <Stat label="รับชำระเดือนนี้" value={baht(r.totals.received)} sub={`ยอดค้างรับทั้งร้านตอนนี้ ${baht(r.totals.outstandingNow)}`} tone="gold" />
             <Stat label="กำไร" value={baht(r.totals.pnl)} tone={r.totals.pnl >= 0 ? "good" : "bad"} sub={`${r.totals.players} ผู้เล่น · โดน ${r.totals.hits} ใบ`} />
           </div>
 
@@ -62,7 +63,7 @@ export default function ReportsPage() {
               {r.days.map((d) => (
                 <div key={d.day} className="group relative flex h-full flex-1 flex-col items-center justify-end" title={`${d.day}: ${fmt(d.revenue)} บาท · ${d.sp} SP`}>
                   <div className="min-h-[2px] w-full max-w-8 rounded-t bg-gold/80 group-hover:bg-gold" style={{ height: `${(d.revenue / maxDay) * 100}%` }} />
-                  <div className="num mt-1 text-[10px] text-muted">{Number(d.day.slice(8))}</div>
+                  <div className="num mt-1 text-xs text-muted">{Number(d.day.slice(8))}</div>
                 </div>
               ))}
             </div>
@@ -130,7 +131,7 @@ export default function ReportsPage() {
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-[11px] text-muted">สุทธิผู้เล่น = เงินที่ได้คืน + มูลค่าการ์ดที่ได้ − ยอดที่จ่าย</p>
+              <p className="mt-2 text-xs text-muted">สุทธิผู้เล่น = เงินที่ได้คืน + มูลค่าการ์ดที่ได้ − ยอดที่จ่าย</p>
             </section>
           </div>
 

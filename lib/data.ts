@@ -3,7 +3,9 @@ import {
   boardStats,
   drawEconomics,
   monthRange,
+  perRow,
   priceFor,
+  slotLabel,
   type Board,
   type Draw,
   type Prize,
@@ -44,6 +46,7 @@ export type BoardInput = {
   name: string;
   price_per_sp: number;
   total_sp: number;
+  slots_per_row?: number;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -73,8 +76,8 @@ export function validateBoardInput(b: BoardInput) {
 export async function createBoard(b: BoardInput) {
   validateBoardInput(b);
   const row = await q1(
-    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb) RETURNING id`,
+    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10) RETURNING id`,
     [
       b.name.trim(),
       Math.round(b.price_per_sp),
@@ -85,6 +88,7 @@ export async function createBoard(b: BoardInput) {
       JSON.stringify(b.promos || []),
       b.notes || null,
       JSON.stringify(b.source ?? null),
+      Math.max(1, Math.round(b.slots_per_row || 10)),
     ]
   );
   const id = row!.id as number;
@@ -118,6 +122,7 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   if (patch.name != null) set("name", patch.name);
   if (patch.price_per_sp != null) set("price_per_sp", Math.round(patch.price_per_sp));
   if (patch.buyback_amount != null) set("buyback_amount", Math.round(patch.buyback_amount));
+  if (patch.slots_per_row != null) set("slots_per_row", Math.max(1, Math.round(patch.slots_per_row)));
   if (patch.sellback_pct != null) set("sellback_pct", Math.round(patch.sellback_pct));
   if (patch.base_card_cost != null) set("base_card_cost", Math.round(patch.base_card_cost));
   if (patch.promos != null) set("promos", JSON.stringify(patch.promos), "::jsonb");
@@ -225,27 +230,32 @@ export async function createTurn(input: TurnInput) {
   if (!n) throw new AppError("ยังไม่มีรายการจุ่ม");
   if (n > remaining) throw new AppError(`กระดานเหลือแค่ ${remaining} SP`);
 
+  const per = perRow(board);
   const usedSlots = new Set(live.map((d) => d.slot_no));
   const usedNumbers = new Set(live.map((d) => d.number));
   const seenSlots = new Set<number>();
   const seenNumbers = new Set<number>();
   input.draws.forEach((d, i) => {
-    const row = `แถวที่ ${i + 1}`;
+    const row = `รายการที่ ${i + 1}`;
     for (const [label, v] of [
-      ["ใบที่", d.slotNo],
+      ["ตำแหน่งซอง", d.slotNo],
       ["เลข", d.number],
     ] as const) {
       if (!Number.isInteger(v) || v < 1 || v > board.total_sp)
         throw new AppError(`${row}: ${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
     }
-    if (usedSlots.has(d.slotNo) || seenSlots.has(d.slotNo)) throw new AppError(`${row}: ใบที่ ${d.slotNo} ถูกเปิดไปแล้ว`);
+    if (usedSlots.has(d.slotNo) || seenSlots.has(d.slotNo)) throw new AppError(`${row}: ${slotLabel(d.slotNo, per)} ถูกเปิดไปแล้ว`);
     if (usedNumbers.has(d.number) || seenNumbers.has(d.number)) throw new AppError(`${row}: เลข ${d.number} ออกไปแล้ว`);
     seenSlots.add(d.slotNo);
     seenNumbers.add(d.number);
   });
 
   const player = await findOrCreatePlayer(input.player);
-  const price = priceFor(n, board.price_per_sp, board.promos || []);
+  // Deals are counted on everything this player has drawn on this board (play now, settle later).
+  const prevSp = live.filter((d) => d.player_id === player.id).length;
+  const before = priceFor(prevSp, board.price_per_sp, board.promos || []);
+  const after = priceFor(prevSp + n, board.price_per_sp, board.promos || []);
+  const price = { list: n * board.price_per_sp, best: after.best - before.best, label: after.label };
   const charged = input.chargedAmount != null && input.chargedAmount >= 0 ? Math.round(input.chargedAmount) : price.best;
   const turn = await q1(
     `INSERT INTO turns(board_id, player_id, sp_count, list_amount, charged_amount, promo_label, note)
@@ -274,7 +284,7 @@ export async function createTurn(input: TurnInput) {
     }
   } catch (e) {
     await q(`DELETE FROM turns WHERE id=$1`, [turnId]);
-    throw new AppError("บันทึกไม่สำเร็จ (ใบที่หรือเลขซ้ำกับรายการที่เพิ่งบันทึก) ลองโหลดหน้าใหม่", 409);
+    throw new AppError("บันทึกไม่สำเร็จ (ซองหรือเลขซ้ำกับรายการที่เพิ่งบันทึก) ลองโหลดหน้าใหม่", 409);
   }
 
   // LAST ONE: whoever buys the final SP of the board.
@@ -317,11 +327,114 @@ export async function voidTurn(turnId: number, reason?: string) {
   if (t.voided) return;
   await q(`UPDATE draws SET voided=true WHERE turn_id=$1`, [turnId]);
   await q(`UPDATE turns SET voided=true WHERE id=$1`, [turnId]);
+  // Board no longer full: the LAST ONE award no longer stands.
+  const b = await q1(`SELECT total_sp FROM boards WHERE id=$1`, [t.board_id]);
+  const sold = await q1(`SELECT COUNT(*)::int AS n FROM draws WHERE board_id=$1 AND kind='draw' AND NOT voided`, [t.board_id]);
+  if (sold!.n < b!.total_sp) await q(`UPDATE draws SET voided=true WHERE board_id=$1 AND kind='last_one'`, [t.board_id]);
+  await recomputeCharges(t.board_id, t.player_id);
   await audit("turn.void", `ยกเลิกรายการของ ${t.player_name} (${t.sp_count} SP) ที่ "${t.board_name}"${reason ? ` เหตุผล: ${reason}` : ""}`, {
     boardId: t.board_id,
     playerId: t.player_id,
     detail: { turnId, reason },
   });
+}
+
+/** Re-price a player's turns on a board in order, so deals stay counted on their running total. */
+export async function recomputeCharges(boardId: number, playerId: number) {
+  const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
+  if (!board) return;
+  const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
+  let cum = 0;
+  for (const t of turns) {
+    const before = priceFor(cum, board.price_per_sp, board.promos || []);
+    const after = priceFor(cum + t.sp_count, board.price_per_sp, board.promos || []);
+    const charged = after.best - before.best;
+    if (charged !== t.charged_amount || after.label !== t.promo_label)
+      await q(`UPDATE turns SET charged_amount=$1, promo_label=$2 WHERE id=$3`, [charged, after.label, t.id]);
+    cum += t.sp_count;
+  }
+}
+
+/* ---------------- Credit: payments & balances ---------------- */
+
+export async function addPayment(input: { playerId: number; boardId?: number | null; amount: number; method?: string | null; note?: string | null }) {
+  const amount = Math.round(Number(input.amount));
+  if (!amount) throw new AppError("ใส่จำนวนเงิน");
+  const player = await q1(`SELECT * FROM players WHERE id=$1`, [input.playerId]);
+  if (!player) throw new AppError("ไม่พบผู้เล่น", 404);
+  const row = await q1(`INSERT INTO payments(player_id, board_id, amount, method, note) VALUES ($1,$2,$3,$4,$5) RETURNING id`, [
+    input.playerId,
+    input.boardId ?? null,
+    amount,
+    input.method || null,
+    input.note || null,
+  ]);
+  await audit(
+    "payment.add",
+    amount > 0 ? `${player.name} ชำระ ${amount.toLocaleString()} บาท` : `ร้านจ่ายให้ ${player.name} ${(-amount).toLocaleString()} บาท`,
+    { boardId: input.boardId ?? null, playerId: input.playerId, detail: input }
+  );
+  return row!.id as number;
+}
+
+export async function voidPayment(id: number) {
+  const p = await q1(`SELECT pm.*, pl.name FROM payments pm JOIN players pl ON pl.id=pm.player_id WHERE pm.id=$1`, [id]);
+  if (!p) throw new AppError("ไม่พบรายการชำระ", 404);
+  await q(`UPDATE payments SET voided=true WHERE id=$1`, [id]);
+  await audit("payment.void", `ยกเลิกรายการชำระของ ${p.name} (${Number(p.amount).toLocaleString()} บาท)`, {
+    boardId: p.board_id,
+    playerId: p.player_id,
+    detail: { id },
+  });
+}
+
+/**
+ * Per-player settlement on one board.
+ * owed = charges − cash the shop pays back (buyback / sell-back) − payments already made.
+ * owed > 0: player still has to pay; owed < 0: shop has to pay the player.
+ */
+export async function boardLedger(boardId: number) {
+  const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
+  const per = perRow(board || { slots_per_row: 10 });
+  const players = await q(
+    `SELECT p.id, p.name,
+       COALESCE((SELECT SUM(sp_count) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS sp,
+       COALESCE((SELECT SUM(charged_amount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS charges,
+       COALESCE((SELECT SUM(list_amount) FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided),0)::int AS list,
+       COALESCE((SELECT SUM(payout) FROM draws d WHERE d.board_id=$1 AND d.player_id=p.id AND NOT d.voided),0)::int AS payouts,
+       COALESCE((SELECT SUM(amount) FROM payments pm WHERE pm.board_id=$1 AND pm.player_id=p.id AND NOT pm.voided),0)::int AS paid
+     FROM players p
+     WHERE EXISTS (SELECT 1 FROM turns t WHERE t.board_id=$1 AND t.player_id=p.id AND NOT t.voided)
+        OR EXISTS (SELECT 1 FROM payments pm WHERE pm.board_id=$1 AND pm.player_id=p.id AND NOT pm.voided)`,
+    [boardId]
+  );
+  const draws = await q(
+    `SELECT d.player_id, d.kind, d.slot_no, d.number, d.resolution, d.payout, d.sellback_pct, pr.name AS prize_name, pr.value AS prize_value
+     FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id WHERE d.board_id=$1 AND NOT d.voided ORDER BY d.id`,
+    [boardId]
+  );
+  const payments = (
+    await q(`SELECT * FROM payments WHERE board_id=$1 AND NOT voided ORDER BY id DESC`, [boardId])
+  ).map(normalize);
+  return {
+    perRow: per,
+    payments,
+    players: players
+      .map((p) => {
+        const mine = draws.filter((d) => d.player_id === p.id);
+        return {
+          ...p,
+          saved: p.list - p.charges,
+          owed: p.charges - p.payouts - p.paid,
+          hits: mine.filter((d) => d.prize_name),
+          keptCards: mine.filter((d) => !d.prize_name && d.resolution === "keep").length,
+          buybacks: mine.filter((d) => d.resolution === "buyback").length,
+          sellbacks: mine.filter((d) => d.resolution === "sellback").length,
+          numbers: mine.filter((d) => d.kind === "draw").map((d) => ({ slot: d.slot_no, number: d.number, prize: d.prize_name })),
+        };
+      })
+      .sort((a, b) => b.owed - a.owed),
+  };
 }
 
 /** Change what the player chose to do with a card (e.g. decides to sell back later). */
@@ -375,22 +488,55 @@ export async function playerSummary(playerId: number, opts: { month?: string | n
   const draws = turnIds.length
     ? (
         await q(
-          `SELECT d.*, pr.name AS prize_name, pr.value AS prize_value, pr.is_last_one
-           FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id
+          `SELECT d.*, pr.name AS prize_name, pr.value AS prize_value, pr.is_last_one, b.slots_per_row
+           FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id JOIN boards b ON b.id=d.board_id
            WHERE d.turn_id = ANY($1::int[]) AND NOT d.voided ORDER BY d.id`,
           [turnIds]
         )
       ).map(normalize)
     : [];
+  const payments = (
+    await q(
+      `SELECT pm.*, b.name AS board_name FROM payments pm LEFT JOIN boards b ON b.id=pm.board_id WHERE pm.player_id=$1 AND NOT pm.voided ORDER BY pm.id DESC`,
+      [playerId]
+    )
+  ).map(normalize);
+  const allTime = await q1(
+    `SELECT
+       COALESCE((SELECT SUM(charged_amount) FROM turns WHERE player_id=$1 AND NOT voided),0)::int AS charges,
+       COALESCE((SELECT SUM(payout) FROM draws WHERE player_id=$1 AND NOT voided),0)::int AS payouts,
+       COALESCE((SELECT SUM(amount) FROM payments WHERE player_id=$1 AND NOT voided),0)::int AS paid`,
+    [playerId]
+  );
   const spent = turns.reduce((s, t) => s + t.charged_amount, 0);
   const sp = turns.reduce((s, t) => s + t.sp_count, 0);
   const cashBack = draws.reduce((s, d) => s + d.payout, 0);
   const goods = draws.reduce((s, d) => s + d.goods_value, 0);
   const hits = draws.filter((d) => d.prize_id != null);
+  // Per-board profit/loss: money back + value of cards kept − what was charged.
+  const byBoard = new Map<number, { board_id: number; board_name: string; sp: number; spent: number; cashBack: number; goods: number; hits: number; last_at: string }>();
+  for (const t of turns) {
+    const r = byBoard.get(t.board_id) || { board_id: t.board_id, board_name: t.board_name, sp: 0, spent: 0, cashBack: 0, goods: 0, hits: 0, last_at: t.created_at };
+    r.sp += t.sp_count;
+    r.spent += t.charged_amount;
+    r.last_at = t.created_at;
+    byBoard.set(t.board_id, r);
+  }
+  for (const d of draws) {
+    const r = byBoard.get(d.board_id);
+    if (!r) continue;
+    r.cashBack += d.payout;
+    r.goods += d.goods_value;
+    if (d.prize_id != null) r.hits += 1;
+  }
+  const boards = [...byBoard.values()].map((r) => ({ ...r, net: r.cashBack + r.goods - r.spent })).reverse();
   return {
     player: normalize(player),
+    boards,
     turns,
     draws,
+    payments,
+    balance: { ...allTime!, owed: allTime!.charges - allTime!.payouts - allTime!.paid },
     totals: {
       turns: turns.length,
       sp,
@@ -401,6 +547,8 @@ export async function playerSummary(playerId: number, opts: { month?: string | n
       hits: hits.length,
       prizeValue: hits.reduce((s, d) => s + (d.prize_value || 0), 0),
       net: cashBack + goods - spent,
+      boards: byBoard.size,
+      won: boards.filter((b) => b.net > 0).length,
     },
   };
 }
@@ -411,7 +559,13 @@ export async function listPlayers(search?: string) {
        COALESCE(SUM(t.charged_amount) FILTER (WHERE NOT t.voided),0)::int AS spent,
        COALESCE(SUM(t.sp_count) FILTER (WHERE NOT t.voided),0)::int AS sp,
        COUNT(t.id) FILTER (WHERE NOT t.voided)::int AS turns,
-       MAX(t.created_at) AS last_at
+       MAX(t.created_at) AS last_at,
+       COUNT(DISTINCT t.board_id) FILTER (WHERE NOT t.voided)::int AS boards,
+       (COALESCE((SELECT SUM(payout + goods_value) FROM draws d WHERE d.player_id=p.id AND NOT d.voided),0)
+         - COALESCE(SUM(t.charged_amount) FILTER (WHERE NOT t.voided),0))::int AS net,
+       (COALESCE(SUM(t.charged_amount) FILTER (WHERE NOT t.voided),0)
+         - COALESCE((SELECT SUM(payout) FROM draws d WHERE d.player_id=p.id AND NOT d.voided),0)
+         - COALESCE((SELECT SUM(amount) FROM payments pm WHERE pm.player_id=p.id AND NOT pm.voided),0))::int AS owed
      FROM players p LEFT JOIN turns t ON t.player_id=p.id
      ${search ? "WHERE p.name ILIKE $1" : ""}
      GROUP BY p.id ORDER BY MAX(t.created_at) DESC NULLS LAST, p.name`,
@@ -441,6 +595,15 @@ export async function monthlyReport(month: string) {
   ).map(normalize);
 
   const sum = (arr: Row[], k: string) => arr.reduce((s, x) => s + (Number(x[k]) || 0), 0);
+  const paymentsRows = await q(`SELECT amount FROM payments WHERE NOT voided AND created_at >= $1 AND created_at < $2`, [r.start, r.end]);
+  const received = paymentsRows.filter((p) => p.amount > 0).reduce((s, p) => s + p.amount, 0);
+  const paidOut = paymentsRows.filter((p) => p.amount < 0).reduce((s, p) => s - p.amount, 0);
+  const outstanding = await q1(
+    `SELECT
+       (COALESCE((SELECT SUM(charged_amount) FROM turns WHERE NOT voided),0)
+        - COALESCE((SELECT SUM(payout) FROM draws WHERE NOT voided),0)
+        - COALESCE((SELECT SUM(amount) FROM payments WHERE NOT voided),0))::int AS owed`
+  );
   const revenue = sum(turns, "charged_amount");
   const listRevenue = sum(turns, "list_amount");
   const payouts = sum(draws, "payout");
@@ -499,6 +662,9 @@ export async function monthlyReport(month: string) {
       goods,
       pnl: revenue - payouts - goods,
       hits: hits.length,
+      received,
+      paidOut,
+      outstandingNow: outstanding!.owed,
       missBuyback: misses.filter((d) => d.resolution === "buyback").length,
       missKeep: misses.filter((d) => d.resolution === "keep").length,
       hitSellback: hits.filter((d) => d.resolution === "sellback").length,

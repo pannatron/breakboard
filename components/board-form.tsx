@@ -8,6 +8,7 @@ export type BoardDraftState = {
   name: string;
   price_per_sp: number;
   total_sp: number;
+  slots_per_row?: number;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -20,6 +21,7 @@ export const emptyDraft = (): BoardDraftState => ({
   name: "",
   price_per_sp: 0,
   total_sp: 100,
+  slots_per_row: 10,
   buyback_amount: 1000,
   sellback_pct: 70,
   base_card_cost: 0,
@@ -38,7 +40,7 @@ function NumField({ label, value, onChange, suffix, hint }: { label: string; val
         <input className="field num pr-10" inputMode="numeric" value={value ? value.toLocaleString("en-US") : ""} placeholder="0" onChange={(e) => onChange(n(e.target.value))} />
         {suffix && <span className="pointer-events-none absolute right-3 top-2 text-xs text-muted">{suffix}</span>}
       </div>
-      {hint && <p className="mt-1 text-[11px] text-muted">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
     </div>
   );
 }
@@ -55,7 +57,7 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
     });
 
   const preview = useMemo(() => {
-    const board: Board = { id: 0, status: "open", created_at: "", ...draft };
+    const board: Board = { id: 0, status: "open", created_at: "", ...draft, slots_per_row: draft.slots_per_row ?? 10 };
     const prizes = draft.prizes.map((p, i) => ({ ...p, id: i + 1, board_id: 0, sort: i }));
     return boardStats(board, prizes, [], []);
   }, [draft]);
@@ -77,6 +79,13 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
           </div>
           <NumField label="ราคาต่อ SP" value={draft.price_per_sp} onChange={(v) => up({ price_per_sp: v })} suffix="฿" />
           <NumField label="จำนวน SP ทั้งกระดาน" value={draft.total_sp} onChange={(v) => up({ total_sp: v })} suffix="SP" />
+          <NumField
+            label="ซองต่อแถว"
+            value={draft.slots_per_row ?? 10}
+            onChange={(v) => up({ slots_per_row: v })}
+            suffix="ซอง"
+            hint={`จัดซองเป็น ${Math.ceil((draft.total_sp || 0) / Math.max(1, draft.slots_per_row || 10))} แถว · หน้างานกรอกเป็น "แถว 1 ซอง 5"`}
+          />
           <NumField label="Buyback ใบที่ไม่โดนรางวัล" value={draft.buyback_amount} onChange={(v) => up({ buyback_amount: v })} suffix="฿" hint="ผู้เล่นเลือกรับเงินนี้แทนการ์ดได้" />
           <NumField label="รับซื้อคืนรางวัลใหญ่ (ค่าเริ่มต้น)" value={draft.sellback_pct} onChange={(v) => up({ sellback_pct: Math.min(100, v) })} suffix="%" hint="ของมูลค่าการ์ด ปรับเป็นรายใบได้ตอนบันทึก" />
           <NumField label="ต้นทุนการ์ด PSA 10 ใบไม่โดนรางวัล (เฉลี่ย)" value={draft.base_card_cost} onChange={(v) => up({ base_card_cost: v })} suffix="฿" hint="ใช้คิดกำไรเมื่อผู้เล่นเลือกรับการ์ด" />
@@ -200,7 +209,7 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
               </div>
             </div>
           </div>
-          <p className="mt-2 text-[11px] text-muted">คิดแบบระมัดระวัง: ใบที่ไม่โดนรางวัลคิดต้นทุนที่ Buyback หรือต้นทุนการ์ด (เลือกค่าที่สูงกว่า) และรางวัลคิดเต็มมูลค่า</p>
+          <p className="mt-2 text-xs text-muted">คิดแบบระมัดระวัง: ใบที่ไม่โดนรางวัลคิดต้นทุนที่ Buyback หรือต้นทุนการ์ด (เลือกค่าที่สูงกว่า) และรางวัลคิดเต็มมูลค่า</p>
         </section>
       )}
     </div>

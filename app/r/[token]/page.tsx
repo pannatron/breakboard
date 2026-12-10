@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { readPlayerReportToken } from "@/lib/auth";
-import { playerSummary } from "@/lib/data";
+import { fromSlot, perRow } from "@/lib/calc";
+import { loadBoard, playerSummary } from "@/lib/data";
 import { PlayerReport } from "@/components/player-report";
+import { LiveBoardStatus, type LiveBoard } from "@/components/live-board-status";
 
 export const dynamic = "force-dynamic";
 
@@ -15,11 +17,44 @@ export default async function PublicPlayerReport({ params }: { params: Promise<{
     t.month === "all"
       ? "ทั้งหมด"
       : new Date(`${t.month}-15T00:00:00Z`).toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "UTC" });
+
+  // Boards this player joined that are still open: live, honest status.
+  const boardIds = [...new Set(data.turns.map((x) => x.board_id as number))];
+  const live: LiveBoard[] = [];
+  for (const id of boardIds) {
+    const b = await loadBoard(id).catch(() => null);
+    if (!b || b.board.status !== "open") continue;
+    const per = perRow(b.board);
+    const opened = new Set(b.draws.filter((d) => !d.voided && d.kind === "draw").map((d) => d.slot_no));
+    // Three random envelopes nobody has taken yet (new draw on every page load).
+    const pool: number[] = [];
+    for (let s = 1; s <= b.board.total_sp; s++) if (!opened.has(s)) pool.push(s);
+    const picks: { row: number; env: number }[] = [];
+    while (picks.length < 3 && pool.length) picks.push(fromSlot(pool.splice(Math.floor(Math.random() * pool.length), 1)[0], per));
+    live.push({
+      id,
+      name: b.board.name,
+      total: b.board.total_sp,
+      remainingSp: b.stats.remainingSp,
+      perRow: per,
+      prizes: [
+        ...b.stats.remainingPrizes.map((p) => ({ number: p.number, name: p.name, value: p.value, isLastOne: false })),
+        ...(b.stats.lastOne && !b.stats.lastOneGiven ? [{ number: null, name: b.stats.lastOne.name, value: b.stats.lastOne.value, isLastOne: true }] : []),
+      ],
+      hitChance: b.stats.hitChanceNext,
+      bigChance: b.stats.bigChanceNext,
+      bigThreshold: b.stats.bigThreshold,
+      picks,
+    });
+  }
+  const updatedAt = new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-4xl space-y-6">
       {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
       <PlayerReport data={data as any} periodLabel={label} />
-      <p className="mt-6 text-center text-xs text-muted">รายงานนี้สร้างจากระบบ Breakboard ของร้าน</p>
+      <LiveBoardStatus boards={live} updatedAt={updatedAt} />
+      <p className="text-center text-xs text-muted">รายงานนี้สร้างจากระบบ Breakboard ของร้าน</p>
     </div>
   );
 }

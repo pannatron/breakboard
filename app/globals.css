@@ -5,12 +5,12 @@
   --color-ink: #0f1115;
   --color-panel: #171a21;
   --color-panel2: #1e222b;
-  --color-line: #2a2f3a;
-  --color-gold: #f5c518;
+  --color-line: #353b48;
+  --color-gold: #ffcf24;
   --color-gold2: #ffdd57;
-  --color-muted: #8b93a3;
-  --color-hit: #ff4d5e;
-  --color-good: #2fd17a;
+  --color-muted: #b4bccb;
+  --color-hit: #ff6170;
+  --color-good: #3fe08f;
   --color-warn: #ffb020;
 }
 
@@ -36,4 +36,12 @@ table.data td { @apply border-b border-line/60 px-3 py-2 align-top; }
   html, body { background: #fff; color: #000; }
   .no-print { display: none !important; }
   .card { border-color: #ccc; background: #fff; }
+}
+
+/* Tables marked .stack become one card per row on phones */
+@media (max-width: 600px) {
+  table.stack thead { display: none; }
+  table.stack tr { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--color-line); }
+  table.stack td { border: 0; padding: 0 4px; text-align: left; }
+  table.stack td:empty { display: none; }
 }
