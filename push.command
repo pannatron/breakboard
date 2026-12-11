@@ -2,7 +2,7 @@
 # Pushes the latest Breakboard code to GitHub (pannatron/breakboard)
 cd "$(dirname "$0")"
 git add -A
-git commit -m "ธีมเกรทบอล: หัวน้ำเงินแต้มแดง แถบดำขาว พื้นเข้มอ่านง่าย
+git commit -m "ดีไซน์ใหม่: กล่องหัวลูกบอล, ตัวเลขนับขึ้น, ป้ายรางวัลแบบโปสเตอร์, แอนิเมชัน
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_013pVqtMyCShaC4VQUWWynRh"

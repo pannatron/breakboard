@@ -17,6 +17,7 @@ export function Nav() {
   return (
     <header className="no-print sticky top-0 z-30">
       <div className="ball-top">
+      <div className="ball-rays" aria-hidden />
       <div className="mx-auto flex max-w-[1400px] items-center gap-6 px-4 py-3.5 md:px-6">
         <Link href={bare ? "#" : "/"} className="flex items-center gap-2 font-[family-name:var(--font-display)] text-lg font-extrabold tracking-wide">
           <span className="grid h-8 w-8 place-items-center rounded-full border-[3px] border-white bg-red text-sm text-white shadow-[0_0_0_2px_#061a4d]">B</span>

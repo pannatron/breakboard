@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RiskLevel } from "@/lib/calc";
 
 export async function api<T = unknown>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
@@ -18,12 +18,38 @@ export async function api<T = unknown>(url: string, init?: RequestInit & { json?
   return data as T;
 }
 
+/** Counts the first number in a text like "363,600 ฿" up to its value when it appears or changes. */
+export function CountUp({ text }: { text: string }) {
+  const m = text.match(/-?[\d,]+/);
+  const target = m ? Number(m[0].replace(/,/g, "")) : NaN;
+  const [shown, setShown] = useState(target);
+  const from = useRef(0);
+  useEffect(() => {
+    if (!Number.isFinite(target)) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return setShown(target);
+    const start = performance.now(), a = from.current, dur = 650;
+    let raf = 0;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - start) / dur);
+      setShown(Math.round(a + (target - a) * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf = requestAnimationFrame(tick);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  if (!m || !Number.isFinite(target)) return <>{text}</>;
+  return <>{text.replace(m[0], shown.toLocaleString("en-US"))}</>;
+}
+
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "good" | "bad" | "gold" }) {
   const color = tone === "good" ? "text-good" : tone === "bad" ? "text-hit" : tone === "gold" ? "text-gold" : "text-white";
   return (
     <div className="card px-4 py-3">
       <div className="text-xs text-muted">{label}</div>
-      <div className={`num mt-1 text-xl font-semibold ${color}`}>{value}</div>
+      <div className={`num mt-1 font-[family-name:var(--font-display)] text-2xl font-bold ${color}`}>
+        {typeof value === "string" ? <CountUp text={value} /> : value}
+      </div>
       {sub != null && <div className="num mt-0.5 text-xs text-muted">{sub}</div>}
     </div>
   );

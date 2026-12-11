@@ -34,12 +34,23 @@ input, select, textarea { color-scheme: dark; }
 @utility btn-gold {
   @apply btn bg-gold font-bold text-ink hover:bg-gold2;
   box-shadow: 0 3px 0 #b8860b, 0 0 0 2px #061a4d;
+  transition: transform 0.08s, box-shadow 0.08s, background-color 0.15s;
+  &:active { transform: translateY(2px); box-shadow: 0 1px 0 #b8860b, 0 0 0 2px #061a4d; }
 }
 @utility btn-ghost { @apply btn border border-line bg-panel2 hover:border-muted; }
 @utility btn-danger { @apply btn border border-hit/50 text-hit hover:bg-hit/10; }
 @utility card {
   @apply rounded-2xl border border-line bg-panel;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.85), 0 10px 24px -14px rgba(0, 0, 0, 0.8);
+  /* Every box wears a little "ball cap": blue with red ends, then a black-white-black band */
+  border-top: 12px solid transparent;
+  background-image:
+    linear-gradient(180deg, transparent 0 6px, #05070d 6px 7.5px, #f4f6fc 7.5px 10px, #05070d 10px 12px),
+    linear-gradient(90deg, var(--color-red) 0 16%, var(--color-ball) 16% 84%, var(--color-red) 84%);
+  background-size: 100% 12px, 100% 6px;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  background-position: top left;
+  box-shadow: 0 14px 30px -18px rgba(0, 0, 0, 0.9);
 }
 @utility label { @apply mb-1 block text-xs font-medium text-muted; }
 table.data { @apply w-full text-sm; }
@@ -64,9 +75,7 @@ table.data td { @apply border-b border-line/60 px-3 py-2 align-top; }
 .ball-top {
   position: relative;
   overflow: hidden;
-  background:
-    repeating-conic-gradient(from 0deg at 50% 140%, rgba(255, 255, 255, 0.06) 0deg 5deg, transparent 5deg 10deg),
-    linear-gradient(180deg, #2a64e6 0%, var(--color-ball) 60%, #1745b5 100%);
+  background: linear-gradient(180deg, #2a64e6 0%, var(--color-ball) 60%, #1745b5 100%);
 }
 .ball-top::before,
 .ball-top::after {
@@ -84,3 +93,31 @@ table.data td { @apply border-b border-line/60 px-3 py-2 align-top; }
 .ball-top > * { position: relative; z-index: 1; }
 /* The band across the middle: black, white, black */
 .ball-band { height: 14px; background: linear-gradient(180deg, #05070d 0 4px, #f4f6fc 4px 10px, #05070d 10px); }
+
+/* Motion: boxes rise in, link cards lift, the header's rays turn slowly */
+@keyframes bb-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes bb-spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes bb-pop { 0% { transform: scale(0.9); } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+@keyframes bb-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 207, 36, 0); } 50% { box-shadow: 0 0 0 6px rgba(255, 207, 36, 0.25); } }
+main .card { animation: bb-rise 0.35s ease-out both; }
+main .grid > .card:nth-child(2) { animation-delay: 0.04s; }
+main .grid > .card:nth-child(3) { animation-delay: 0.08s; }
+main .grid > .card:nth-child(4) { animation-delay: 0.12s; }
+main .grid > .card:nth-child(5) { animation-delay: 0.16s; }
+main .grid > .card:nth-child(6) { animation-delay: 0.2s; }
+a.card { transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s; }
+a.card:hover { transform: translateY(-3px); border-color: var(--color-gold); box-shadow: 0 18px 34px -16px rgba(0, 0, 0, 0.9); }
+.ball-rays {
+  position: absolute; left: 50%; top: 50%; width: 1600px; height: 1600px; pointer-events: none;
+  background: repeating-conic-gradient(rgba(255, 255, 255, 0.07) 0deg 6deg, transparent 6deg 12deg);
+  transform: translate(-50%, -50%); animation: bb-spin 90s linear infinite;
+}
+.hit-pop { animation: bb-pop 0.45s ease-out, bb-glow 1.2s ease-in-out 2; border-radius: 8px; }
+.starburst {
+  display: inline-grid; place-items: center; padding: 6px 10px; color: #fff; font-weight: 800;
+  background: var(--color-red);
+  clip-path: polygon(50% 0, 61% 14%, 79% 6%, 79% 24%, 97% 25%, 88% 41%, 100% 55%, 84% 63%, 90% 81%, 72% 79%, 64% 96%, 50% 86%, 36% 96%, 28% 79%, 10% 81%, 16% 63%, 0 55%, 12% 41%, 3% 25%, 21% 24%, 21% 6%, 39% 14%);
+}
+@media (prefers-reduced-motion: reduce) {
+  main .card, .ball-rays, .hit-pop { animation: none !important; }
+}

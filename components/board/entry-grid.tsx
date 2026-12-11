@@ -348,7 +348,7 @@ export function EntryGrid({
           </form>
           <div className="mt-2 min-h-5 text-xs">
             {quickMsg ? (
-              <span className={quickMsg.bad ? "text-hit" : "text-good"}>{quickMsg.text}</span>
+              <span key={quickMsg.text} className={quickMsg.bad ? "text-hit" : quickMsg.text.includes("🎉") ? "hit-pop inline-block bg-gold px-2 py-1 font-bold text-ink" : "text-good"}>{quickMsg.text}</span>
             ) : quick.number && numberError(Number(quick.number)) ? (
               <span className="text-hit">{numberError(Number(quick.number))}</span>
             ) : quick.number && prizeByNumber.has(Number(quick.number)) ? (

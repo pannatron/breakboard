@@ -145,14 +145,22 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
               {prizes.map((p) => {
                 const d = live.find((x) => x.prize_id === p.id);
                 return (
-                  <div key={p.id} className={`flex items-center gap-3 rounded-xl border px-3 py-2 ${d ? "border-line opacity-45" : p.is_last_one ? "border-gold/50 bg-gold/5" : "border-line bg-panel2"}`}>
-                    <div className={`num grid h-10 w-12 shrink-0 place-items-center rounded-lg text-center font-bold leading-none ${d ? "bg-panel text-muted" : "bg-gold text-ink"}`}>
-                      {p.is_last_one ? <span className="text-xs">LAST<br />ONE</span> : <span className="text-lg">{p.number}</span>}
+                  <div key={p.id} className={`flex items-center gap-3 rounded-xl border-2 px-2.5 py-2 transition ${d ? "border-line opacity-45" : p.is_last_one ? "border-gold bg-gold/10" : "border-[#e3293b]/70 bg-panel2 hover:border-[#e3293b]"}`}>
+                    <div className={`num grid h-11 w-14 shrink-0 place-items-center rounded-lg border-2 text-center leading-none ${d ? "border-line bg-panel text-muted" : "border-[#e3293b] bg-white text-ink"}`}>
+                      {p.is_last_one ? (
+                        <span className="text-xs font-bold">LAST<br />ONE</span>
+                      ) : (
+                        <span className="font-[family-name:var(--font-display)] text-xl font-extrabold"><span className="mr-0.5 text-[11px] font-semibold">No.</span>{p.number}</span>
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className={`truncate text-sm ${d ? "line-through" : ""}`}>{p.name}</div>
                       <div className="num text-xs">
-                        {p.value ? <span className={d ? "text-muted" : "text-gold"}>{fmt(p.value)} ฿</span> : <span className="text-warn">ยังไม่ใส่มูลค่า</span>}
+                        {p.value ? (
+                          d ? <span className="text-muted">{fmt(p.value)} ฿</span> : <span className="starburst mt-0.5 text-xs">{fmt(p.value)}</span>
+                        ) : (
+                          <span className="text-warn">ยังไม่ใส่มูลค่า</span>
+                        )}
                         {d && (
                           <span className="ml-2 text-hit">
                             {playerByTurn.get(d.turn_id)} · {resolutionLabel(true, d.resolution)}
