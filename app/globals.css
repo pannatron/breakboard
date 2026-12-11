@@ -1,20 +1,35 @@
 @import "tailwindcss";
 
+/* Theme: deep blue with red accents, a white band and sticker-yellow highlights */
 @theme {
   --font-sans: "IBM Plex Sans Thai", "Noto Sans Thai", ui-sans-serif, system-ui, sans-serif;
-  --color-ink: #0f1115;
-  --color-panel: #171a21;
-  --color-panel2: #1e222b;
-  --color-line: #353b48;
+  --font-display: "Kanit", "IBM Plex Sans Thai", ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #061a4d;
+  --color-panel: #0b2a73;
+  --color-panel2: #10358a;
+  --color-line: #2c56b8;
   --color-gold: #ffcf24;
-  --color-gold2: #ffdd57;
-  --color-muted: #b4bccb;
-  --color-hit: #ff6170;
-  --color-good: #3fe08f;
+  --color-gold2: #ffe066;
+  --color-muted: #c3d1f5;
+  --color-hit: #ff5468;
+  --color-good: #43e594;
   --color-warn: #ffb020;
+  --color-red: #e3293b;
 }
 
-html, body { background: var(--color-ink); color: #e8eaef; }
+html { background: #071c55; }
+body {
+  color: #f2f5ff;
+  /* sunburst rays from the top, fading into deep blue */
+  background:
+    radial-gradient(ellipse 90% 70% at 50% -10%, rgba(80, 140, 255, 0.35), transparent 60%),
+    repeating-conic-gradient(from 0deg at 50% -20%, rgba(255, 255, 255, 0.045) 0deg 6deg, transparent 6deg 12deg),
+    linear-gradient(180deg, #123fa8 0%, #0a2a78 45%, #061a4d 100%);
+  background-attachment: fixed;
+}
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: 0.01em; }
+h1 { font-weight: 800; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+h2 { font-weight: 700; }
 .num { font-variant-numeric: tabular-nums; }
 input, select, textarea { color-scheme: dark; }
 @utility field {
@@ -23,17 +38,24 @@ input, select, textarea { color-scheme: dark; }
 @utility btn {
   @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
 }
-@utility btn-gold { @apply btn bg-gold text-ink hover:bg-gold2; }
+@utility btn-gold {
+  @apply btn bg-gold font-bold text-ink hover:bg-gold2;
+  box-shadow: 0 3px 0 #b8860b, 0 0 0 2px #061a4d;
+}
 @utility btn-ghost { @apply btn border border-line bg-panel2 hover:border-muted; }
 @utility btn-danger { @apply btn border border-hit/50 text-hit hover:bg-hit/10; }
-@utility card { @apply rounded-2xl border border-line bg-panel; }
+@utility card {
+  @apply rounded-2xl border border-line bg-panel;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 40%);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
 @utility label { @apply mb-1 block text-xs font-medium text-muted; }
 table.data { @apply w-full text-sm; }
 table.data th { @apply border-b border-line px-3 py-2 text-left text-xs font-medium text-muted; }
 table.data td { @apply border-b border-line/60 px-3 py-2 align-top; }
 
 @media print {
-  html, body { background: #fff; color: #000; }
+  html, body { background: #fff !important; color: #000; }
   .no-print { display: none !important; }
   .card { border-color: #ccc; background: #fff; }
 }

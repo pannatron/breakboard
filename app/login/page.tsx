@@ -24,8 +24,9 @@ function LoginForm() {
         else setError((await res.json()).error || "เข้าสู่ระบบไม่สำเร็จ");
       }}
     >
-      <div className="flex items-center gap-2 text-lg font-bold">
-        <span className="grid h-8 w-8 place-items-center rounded-md bg-gold text-ink">B</span> BREAKBOARD
+      <div className="flex items-center gap-2 font-[family-name:var(--font-display)] text-xl font-extrabold">
+        <span className="grid h-9 w-9 place-items-center rounded-full border-[3px] border-white bg-red text-sm text-white shadow-[0_0_0_2px_#061a4d]">B</span>
+        <span className="text-gold [text-shadow:0_2px_0_#061a4d]">BREAKBOARD</span>
       </div>
       <p className="text-sm text-muted">ระบบหลังบ้านร้านจุ่มการ์ด</p>
       <div>

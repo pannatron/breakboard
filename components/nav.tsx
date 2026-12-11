@@ -14,11 +14,11 @@ export function Nav() {
   if (path.startsWith("/r/") || path.startsWith("/login")) return null;
   const active = (href: string) => (href === "/" ? path === "/" || path.startsWith("/boards") : path.startsWith(href));
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-line bg-ink/90 backdrop-blur">
+    <header className="no-print sticky top-0 z-30 bg-[#0a2a78]/95 backdrop-blur">
       <div className="mx-auto flex max-w-[1400px] items-center gap-6 px-4 py-3 md:px-6">
-        <Link href="/" className="flex items-center gap-2 font-bold tracking-wide">
-          <span className="grid h-7 w-7 place-items-center rounded-md bg-gold text-sm text-ink">B</span>
-          <span>BREAKBOARD</span>
+        <Link href="/" className="flex items-center gap-2 font-[family-name:var(--font-display)] text-lg font-extrabold tracking-wide">
+          <span className="grid h-8 w-8 place-items-center rounded-full border-[3px] border-white bg-red text-sm text-white shadow-[0_0_0_2px_#061a4d]">B</span>
+          <span className="hidden text-gold [text-shadow:0_2px_0_#061a4d] sm:inline">BREAKBOARD</span>
         </Link>
         <nav className="flex gap-1 overflow-x-auto text-sm">
           {LINKS.map((l) => (
@@ -26,7 +26,7 @@ export function Nav() {
               key={l.href}
               href={l.href}
               className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition ${
-                active(l.href) ? "bg-panel2 text-gold" : "text-muted hover:text-white"
+                active(l.href) ? "bg-white font-semibold text-ink" : "text-muted hover:bg-white/10 hover:text-white"
               }`}
             >
               {l.label}
@@ -34,7 +34,7 @@ export function Nav() {
           ))}
         </nav>
         <button
-          className="ml-auto text-xs text-muted hover:text-white"
+          className="ml-auto whitespace-nowrap text-xs text-muted hover:text-white"
           onClick={async () => {
             await fetch("/api/logout", { method: "POST" });
             location.href = "/login";
@@ -43,6 +43,8 @@ export function Nav() {
           ออกจากระบบ
         </button>
       </div>
+      <div className="h-[3px] bg-white" />
+      <div className="h-[5px] bg-[linear-gradient(90deg,var(--color-red)_0_22%,transparent_22%_78%,var(--color-red)_78%)]" />
     </header>
   );
 }
