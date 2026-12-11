@@ -11,30 +11,35 @@ const LINKS = [
 
 export function Nav() {
   const path = usePathname();
-  if (path.startsWith("/r/") || path.startsWith("/login")) return null;
+  // Customer links and the login page get the same header, without the shop menu.
+  const bare = path.startsWith("/r/") || path.startsWith("/login");
   const active = (href: string) => (href === "/" ? path === "/" || path.startsWith("/boards") : path.startsWith(href));
   return (
-    <header className="no-print sticky top-0 z-30 bg-[#0a2a78]/95 backdrop-blur">
-      <div className="mx-auto flex max-w-[1400px] items-center gap-6 px-4 py-3 md:px-6">
-        <Link href="/" className="flex items-center gap-2 font-[family-name:var(--font-display)] text-lg font-extrabold tracking-wide">
+    <header className="no-print sticky top-0 z-30">
+      <div className="ball-top">
+      <div className="mx-auto flex max-w-[1400px] items-center gap-6 px-4 py-3.5 md:px-6">
+        <Link href={bare ? "#" : "/"} className="flex items-center gap-2 font-[family-name:var(--font-display)] text-lg font-extrabold tracking-wide">
           <span className="grid h-8 w-8 place-items-center rounded-full border-[3px] border-white bg-red text-sm text-white shadow-[0_0_0_2px_#061a4d]">B</span>
-          <span className="hidden text-gold [text-shadow:0_2px_0_#061a4d] sm:inline">BREAKBOARD</span>
+          <span className={`${bare ? "" : "hidden sm:inline"} text-gold [text-shadow:0_2px_0_#061a4d]`}>BREAKBOARD</span>
         </Link>
+        {!bare && (
         <nav className="flex gap-1 overflow-x-auto text-sm">
           {LINKS.map((l) => (
             <Link
               key={l.href}
               href={l.href}
               className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition ${
-                active(l.href) ? "bg-white font-semibold text-ink" : "text-muted hover:bg-white/10 hover:text-white"
+                active(l.href) ? "bg-white font-semibold text-ink shadow-[0_2px_0_#05070d]" : "font-medium text-white hover:bg-white/15"
               }`}
             >
               {l.label}
             </Link>
           ))}
         </nav>
+        )}
+        {!bare && (
         <button
-          className="ml-auto whitespace-nowrap text-xs text-muted hover:text-white"
+          className="ml-auto whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40"
           onClick={async () => {
             await fetch("/api/logout", { method: "POST" });
             location.href = "/login";
@@ -42,9 +47,10 @@ export function Nav() {
         >
           ออกจากระบบ
         </button>
+        )}
       </div>
-      <div className="h-[3px] bg-white" />
-      <div className="h-[5px] bg-[linear-gradient(90deg,var(--color-red)_0_22%,transparent_22%_78%,var(--color-red)_78%)]" />
+      </div>
+      <div className="ball-band" />
     </header>
   );
 }

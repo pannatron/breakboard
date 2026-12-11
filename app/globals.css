@@ -1,32 +1,25 @@
 @import "tailwindcss";
 
-/* Theme: deep blue with red accents, a white band and sticker-yellow highlights */
+/* Theme: Great-Ball-like. Blue header with red patches, a black-white-black band,
+   then a calm dark work area so numbers stay easy to read. */
 @theme {
   --font-sans: "IBM Plex Sans Thai", "Noto Sans Thai", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Kanit", "IBM Plex Sans Thai", ui-sans-serif, system-ui, sans-serif;
-  --color-ink: #061a4d;
-  --color-panel: #0b2a73;
-  --color-panel2: #10358a;
-  --color-line: #2c56b8;
+  --color-ink: #0a1022;
+  --color-panel: #121a33;
+  --color-panel2: #1a2446;
+  --color-line: #2e3b66;
   --color-gold: #ffcf24;
   --color-gold2: #ffe066;
-  --color-muted: #c3d1f5;
-  --color-hit: #ff5468;
+  --color-muted: #cdd5ec;
+  --color-hit: #ff5a6c;
   --color-good: #43e594;
   --color-warn: #ffb020;
   --color-red: #e3293b;
+  --color-ball: #1f56d6;
 }
 
-html { background: #071c55; }
-body {
-  color: #f2f5ff;
-  /* sunburst rays from the top, fading into deep blue */
-  background:
-    radial-gradient(ellipse 90% 70% at 50% -10%, rgba(80, 140, 255, 0.35), transparent 60%),
-    repeating-conic-gradient(from 0deg at 50% -20%, rgba(255, 255, 255, 0.045) 0deg 6deg, transparent 6deg 12deg),
-    linear-gradient(180deg, #123fa8 0%, #0a2a78 45%, #061a4d 100%);
-  background-attachment: fixed;
-}
+html, body { background: var(--color-ink); color: #f4f6fc; }
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: 0.01em; }
 h1 { font-weight: 800; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
 h2 { font-weight: 700; }
@@ -46,8 +39,7 @@ input, select, textarea { color-scheme: dark; }
 @utility btn-danger { @apply btn border border-hit/50 text-hit hover:bg-hit/10; }
 @utility card {
   @apply rounded-2xl border border-line bg-panel;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 40%);
-  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.85), 0 10px 24px -14px rgba(0, 0, 0, 0.8);
 }
 @utility label { @apply mb-1 block text-xs font-medium text-muted; }
 table.data { @apply w-full text-sm; }
@@ -67,3 +59,28 @@ table.data td { @apply border-b border-line/60 px-3 py-2 align-top; }
   table.stack td { border: 0; padding: 0 4px; text-align: left; }
   table.stack td:empty { display: none; }
 }
+
+/* Header: blue top half of the ball with two red patches and light rays */
+.ball-top {
+  position: relative;
+  overflow: hidden;
+  background:
+    repeating-conic-gradient(from 0deg at 50% 140%, rgba(255, 255, 255, 0.06) 0deg 5deg, transparent 5deg 10deg),
+    linear-gradient(180deg, #2a64e6 0%, var(--color-ball) 60%, #1745b5 100%);
+}
+.ball-top::before,
+.ball-top::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  width: clamp(70px, 17vw, 240px);
+  height: 180%;
+  background: linear-gradient(180deg, #f2394a, var(--color-red));
+  box-shadow: inset 0 0 0 3px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+}
+.ball-top::before { left: -40px; transform: skewX(-28deg); border-radius: 0 60px 60px 0; }
+.ball-top::after { right: -40px; transform: skewX(28deg); border-radius: 60px 0 0 60px; }
+.ball-top > * { position: relative; z-index: 1; }
+/* The band across the middle: black, white, black */
+.ball-band { height: 14px; background: linear-gradient(180deg, #05070d 0 4px, #f4f6fc 4px 10px, #05070d 10px); }
