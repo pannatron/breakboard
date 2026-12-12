@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/players", label: "ผู้เล่น" },
   { href: "/reports", label: "รายงานรายเดือน" },
   { href: "/logs", label: "Log" },
+  { href: "/settings", label: "ตั้งค่าร้าน" },
 ];
 
 export function Nav() {

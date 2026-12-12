@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, isValidSession } from "./lib/auth";
 
-const PUBLIC = [/^\/login/, /^\/api\/login/, /^\/r\//, /^\/favicon/];
+const PUBLIC = [/^\/login/, /^\/api\/login/, /^\/api\/bg$/, /^\/r\//, /^\/favicon/];
 
 export async function proxy(req: NextRequest) {
   if (!process.env.ADMIN_PASSWORD) return NextResponse.next(); // local dev without password
