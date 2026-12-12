@@ -104,11 +104,76 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
       cancelAnimationFrame(raf);
     };
   }, []);
+  // The cards sit behind the page, so they can't take the mouse themselves. Instead we watch the
+  // pointer: where it is over empty background (not over a box, button or field) and over a card,
+  // that card lifts toward you and tilts after the pointer; a tap or click opens it large.
+  const cards = useRef<(HTMLDivElement | null)[]>([]);
+  const ids = useRef<string[]>([]);
+  ids.current = slots.map((_, k) => images[shown[k] % images.length]);
+  const [zoom, setZoom] = useState<string | null>(null);
+  useEffect(() => {
+    const BLOCK = '.card, a, button, input, select, textarea, label, [role="dialog"], .bg-zoom, header';
+    let hot: HTMLDivElement | null = null;
+    let down: { x: number; y: number } | null = null;
+    const hit = (x: number, y: number) => {
+      const top = document.elementFromPoint(x, y);
+      if (!top || top.closest(BLOCK)) return -1;
+      for (let k = cards.current.length - 1; k >= 0; k--) {
+        const c = cards.current[k];
+        if (!c) continue;
+        const r = c.getBoundingClientRect();
+        if (r.width && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return k;
+      }
+      return -1;
+    };
+    const setHot = (k: number, x: number, y: number) => {
+      const c = k >= 0 ? cards.current[k] : null;
+      if (hot && hot !== c) hot.classList.remove("is-hot");
+      hot = c;
+      document.body.style.cursor = c ? "pointer" : "";
+      if (c) {
+        const r = c.getBoundingClientRect();
+        c.style.setProperty("--tx", ((x - r.left) / r.width - 0.5).toFixed(3));
+        c.style.setProperty("--ty", ((y - r.top) / r.height - 0.5).toFixed(3));
+        c.classList.add("is-hot");
+      }
+    };
+    const move = (e: PointerEvent) => setHot(hit(e.clientX, e.clientY), e.clientX, e.clientY);
+    const press = (e: PointerEvent) => {
+      down = { x: e.clientX, y: e.clientY };
+      if (e.pointerType !== "mouse") setHot(hit(e.clientX, e.clientY), e.clientX, e.clientY);
+    };
+    const release = (e: PointerEvent) => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) return;
+      const k = hit(e.clientX, e.clientY);
+      if (k >= 0) setZoom(ids.current[k]);
+      if (e.pointerType !== "mouse") window.setTimeout(() => setHot(-1, 0, 0), 250);
+    };
+    const leave = () => setHot(-1, 0, 0);
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerdown", press, { passive: true });
+    window.addEventListener("pointerup", release, { passive: true });
+    document.addEventListener("mouseleave", leave);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerdown", press);
+      window.removeEventListener("pointerup", release);
+      document.removeEventListener("mouseleave", leave);
+      document.body.style.cursor = "";
+    };
+  }, []);
+  useEffect(() => {
+    if (!zoom) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setZoom(null);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [zoom]);
   const alpha = Math.min(0.75, (opacity / 100) * 2.2);
   return (
+    <>
     <div aria-hidden ref={root} className="app-bg overflow-hidden">
       <div className="bg-glow" />
-      <div className="absolute inset-0" style={{ opacity: alpha }}>
+      <div className="absolute inset-0">
         {slots.map((s, k) => {
           const id = images[shown[k] % images.length];
           return (
@@ -117,7 +182,13 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
               className="bg-depth"
               style={{ left: s.left, top: s.top, width: `${s.w}vw`, ["--z" as string]: s.z }}
             >
-              <div className="bg-card" style={{ ["--rot" as string]: `${s.rot}deg`, animationDelay: `${-s.d * 3}s` }}>
+              <div
+                ref={(el) => {
+                  cards.current[k] = el;
+                }}
+                className="bg-card"
+                style={{ ["--rot" as string]: `${s.rot}deg`, ["--a" as string]: alpha, animationDelay: `${-s.d * 3}s` }}
+              >
                 <img key={id} src={`/api/bg?id=${id}`} alt="" loading="lazy" decoding="async" />
                 <span className="bg-holo" style={{ animationDelay: `${s.d * 2.7}s` }} />
               </div>
@@ -130,5 +201,17 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
       ))}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_20%,var(--color-ink)_95%)]" />
     </div>
+    {zoom && (
+      <div className="bg-zoom fixed inset-0 z-[60] grid place-items-center bg-black/80 p-6 backdrop-blur-sm" onClick={() => setZoom(null)}>
+        <div className="bg-zoom-card">
+          <img src={`/api/bg?id=${zoom}`} alt="" />
+          <span className="bg-holo" />
+        </div>
+        <button className="absolute right-4 top-4 rounded-full bg-white/15 px-3 py-1 text-lg text-white hover:bg-white/25" aria-label="ปิด">
+          ✕
+        </button>
+      </div>
+    )}
+    </>
   );
 }
