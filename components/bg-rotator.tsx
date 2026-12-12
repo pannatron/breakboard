@@ -15,6 +15,17 @@ const SLOTS = [
   { left: "71%", top: "56%", w: 18, rot: -6, d: 2.3, z: 0.9 },
   { left: "88%", top: "44%", w: 16, rot: 13, d: 0.3, z: 0.6 },
 ];
+// Phones: two staggered columns from top to bottom, so the whole tall screen is covered.
+const SLOTS_PHONE = [
+  { left: "-7%", top: "1%", w: 46, rot: -10, d: 0, z: 1 },
+  { left: "50%", top: "-4%", w: 44, rot: 9, d: 1.2, z: 0.6 },
+  { left: "16%", top: "23%", w: 42, rot: 4, d: 2.1, z: 0.8 },
+  { left: "60%", top: "28%", w: 44, rot: -8, d: 0.6, z: 1 },
+  { left: "-9%", top: "47%", w: 44, rot: 8, d: 1.7, z: 0.7 },
+  { left: "42%", top: "55%", w: 46, rot: -6, d: 2.6, z: 0.9 },
+  { left: "-3%", top: "74%", w: 42, rot: -12, d: 0.9, z: 1 },
+  { left: "56%", top: "79%", w: 44, rot: 10, d: 1.4, z: 0.6 },
+];
 // A few faint twinkling sparkles; fixed positions so the page doesn't jump between loads.
 const SPARKS = [
   [8, 22], [21, 70], [33, 35], [46, 82], [52, 18], [63, 64], [74, 30], [86, 78], [92, 15], [14, 48], [40, 55], [80, 48],
@@ -22,6 +33,15 @@ const SPARKS = [
 
 /** Faint collage of the shop's photos behind the page; one card at a time swaps to the next photo. */
 export function BgRotator({ images, opacity, interval }: { images: string[]; opacity: number; interval: number }) {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const on = () => setPhone(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  const slots = phone ? SLOTS_PHONE : SLOTS;
   // shown[k] = index into images for slot k
   const [shown, setShown] = useState(() => SLOTS.map((_, k) => k % images.length));
   const [tick, setTick] = useState(0);
@@ -61,7 +81,24 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
     };
     window.addEventListener("pointermove", move, { passive: true });
     window.addEventListener("scroll", ask, { passive: true });
+    // Touch screens have no mouse to follow: let the cards sway slowly on their own instead.
+    let sway = 0;
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      const t0 = performance.now();
+      let last = 0;
+      const loop = (t: number) => {
+        sway = requestAnimationFrame(loop);
+        if (t - last < 50) return;
+        last = t;
+        const k = (t - t0) / 1000;
+        mx = Math.sin(k / 3.1) * 0.45;
+        my = Math.cos(k / 4.3) * 0.35;
+        apply();
+      };
+      sway = requestAnimationFrame(loop);
+    }
     return () => {
+      cancelAnimationFrame(sway);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("scroll", ask);
       cancelAnimationFrame(raf);
@@ -72,12 +109,12 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
     <div aria-hidden ref={root} className="app-bg overflow-hidden">
       <div className="bg-glow" />
       <div className="absolute inset-0" style={{ opacity: alpha }}>
-        {SLOTS.map((s, k) => {
+        {slots.map((s, k) => {
           const id = images[shown[k] % images.length];
           return (
             <div
               key={k}
-              className={`bg-depth ${k >= 6 ? "max-md:hidden" : ""}`}
+              className="bg-depth"
               style={{ left: s.left, top: s.top, width: `${s.w}vw`, ["--z" as string]: s.z }}
             >
               <div className="bg-card" style={{ ["--rot" as string]: `${s.rot}deg`, animationDelay: `${-s.d * 3}s` }}>
