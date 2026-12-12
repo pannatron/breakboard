@@ -2,7 +2,7 @@
 # Pushes the latest Breakboard code to GitHub (pannatron/breakboard)
 cd "$(dirname "$0")"
 git add -A
-git commit -m "เพิ่ม: ปุ่มแก้ไข/ลบกระดานจากหน้ารวม พร้อมกล่องยืนยัน
+git commit -m "พื้นหลัง: พารัลแลกซ์ตามเมาส์/สกรอลล์, แสงฟอยล์วิ่งผ่านการ์ด, แสงสีลอย, ประกายดาว
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_013pVqtMyCShaC4VQUWWynRh"

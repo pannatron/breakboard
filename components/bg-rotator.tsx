@@ -1,19 +1,24 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Where each photo sits on the page: scattered and tilted, like cards tossed on a table.
+// z = depth: nearer cards move more with the mouse and the scroll (parallax).
 const SLOTS = [
-  { left: "-3%", top: "6%", w: 21, rot: -12, d: 0 },
-  { left: "17%", top: "-6%", w: 17, rot: 8, d: 1.2 },
-  { left: "36%", top: "10%", w: 19, rot: -5, d: 2.1 },
-  { left: "57%", top: "-3%", w: 18, rot: 11, d: 0.6 },
-  { left: "78%", top: "8%", w: 21, rot: -8, d: 1.7 },
-  { left: "4%", top: "50%", w: 19, rot: 7, d: 2.6 },
-  { left: "26%", top: "58%", w: 18, rot: -13, d: 0.9 },
-  { left: "48%", top: "50%", w: 20, rot: 5, d: 1.4 },
-  { left: "71%", top: "56%", w: 18, rot: -6, d: 2.3 },
-  { left: "88%", top: "44%", w: 16, rot: 13, d: 0.3 },
+  { left: "-3%", top: "6%", w: 21, rot: -12, d: 0, z: 1 },
+  { left: "17%", top: "-6%", w: 17, rot: 8, d: 1.2, z: 0.5 },
+  { left: "36%", top: "10%", w: 19, rot: -5, d: 2.1, z: 0.8 },
+  { left: "57%", top: "-3%", w: 18, rot: 11, d: 0.6, z: 0.6 },
+  { left: "78%", top: "8%", w: 21, rot: -8, d: 1.7, z: 1 },
+  { left: "4%", top: "50%", w: 19, rot: 7, d: 2.6, z: 0.7 },
+  { left: "26%", top: "58%", w: 18, rot: -13, d: 0.9, z: 1 },
+  { left: "48%", top: "50%", w: 20, rot: 5, d: 1.4, z: 0.55 },
+  { left: "71%", top: "56%", w: 18, rot: -6, d: 2.3, z: 0.9 },
+  { left: "88%", top: "44%", w: 16, rot: 13, d: 0.3, z: 0.6 },
 ];
+// A few faint twinkling sparkles; fixed positions so the page doesn't jump between loads.
+const SPARKS = [
+  [8, 22], [21, 70], [33, 35], [46, 82], [52, 18], [63, 64], [74, 30], [86, 78], [92, 15], [14, 48], [40, 55], [80, 48],
+].map(([x, y], i) => ({ x, y, d: (i * 0.73) % 4, s: 3 + (i % 3) }));
 
 /** Faint collage of the shop's photos behind the page; one card at a time swaps to the next photo. */
 export function BgRotator({ images, opacity, interval }: { images: string[]; opacity: number; interval: number }) {
@@ -36,23 +41,56 @@ export function BgRotator({ images, opacity, interval }: { images: string[]; opa
       return next;
     });
   }, [tick, images.length]);
+  // Mouse and scroll position feed CSS variables; cards read them by depth (no React re-render).
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0, mx = 0, my = 0;
+    const apply = () => {
+      raf = 0;
+      el.style.setProperty("--mx", mx.toFixed(3));
+      el.style.setProperty("--my", my.toFixed(3));
+      el.style.setProperty("--sy", String(Math.min(window.scrollY, 2000)));
+    };
+    const ask = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    const move = (e: PointerEvent) => {
+      mx = e.clientX / window.innerWidth - 0.5;
+      my = e.clientY / window.innerHeight - 0.5;
+      ask();
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("scroll", ask, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("scroll", ask);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
   const alpha = Math.min(0.75, (opacity / 100) * 2.2);
   return (
-    <div aria-hidden className="app-bg overflow-hidden">
+    <div aria-hidden ref={root} className="app-bg overflow-hidden">
+      <div className="bg-glow" />
       <div className="absolute inset-0" style={{ opacity: alpha }}>
         {SLOTS.map((s, k) => {
           const id = images[shown[k] % images.length];
           return (
             <div
               key={k}
-              className={`bg-card ${k >= 6 ? "max-md:hidden" : ""}`}
-              style={{ left: s.left, top: s.top, width: `${s.w}vw`, ["--rot" as string]: `${s.rot}deg`, animationDelay: `${-s.d * 3}s` }}
+              className={`bg-depth ${k >= 6 ? "max-md:hidden" : ""}`}
+              style={{ left: s.left, top: s.top, width: `${s.w}vw`, ["--z" as string]: s.z }}
             >
-              <img key={id} src={`/api/bg?id=${id}`} alt="" loading="lazy" decoding="async" />
+              <div className="bg-card" style={{ ["--rot" as string]: `${s.rot}deg`, animationDelay: `${-s.d * 3}s` }}>
+                <img key={id} src={`/api/bg?id=${id}`} alt="" loading="lazy" decoding="async" />
+                <span className="bg-holo" style={{ animationDelay: `${s.d * 2.7}s` }} />
+              </div>
             </div>
           );
         })}
       </div>
+      {SPARKS.map((p, i) => (
+        <span key={i} className="bg-spark" style={{ left: `${p.x}%`, top: `${p.y}%`, width: p.s, height: p.s, animationDelay: `${p.d}s` }} />
+      ))}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_20%,var(--color-ink)_95%)]" />
     </div>
   );
