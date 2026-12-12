@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { LangSwitch, type Lang } from "./i18n";
 
 const LINKS = [
   { href: "/", label: "กระดาน" },
@@ -10,7 +11,7 @@ const LINKS = [
   { href: "/settings", label: "ตั้งค่าร้าน" },
 ];
 
-export function Nav() {
+export function Nav({ lang = "th" }: { lang?: Lang }) {
   const path = usePathname();
   // Customer links and the login page get the same header, without the shop menu.
   const bare = path.startsWith("/r/") || path.startsWith("/login");
@@ -39,9 +40,12 @@ export function Nav() {
           ))}
         </nav>
         )}
+        <div className="ml-auto">
+          <LangSwitch lang={lang} />
+        </div>
         {!bare && (
         <button
-          className="ml-auto whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40"
+          className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40"
           onClick={async () => {
             await fetch("/api/logout", { method: "POST" });
             location.href = "/login";

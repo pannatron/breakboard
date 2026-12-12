@@ -3,6 +3,8 @@ import "./globals.css";
 import { Nav } from "@/components/nav";
 import { getLook } from "@/lib/settings";
 import { BgRotator } from "@/components/bg-rotator";
+import { I18n, type Lang } from "@/components/i18n";
+import { cookies } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +15,9 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const look = await getLook();
+  const lang: Lang = (await cookies()).get("lang")?.value === "en" ? "en" : "th";
   return (
-    <html lang="th">
+    <html lang={lang}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
@@ -28,7 +31,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         ) : look.pattern ? (
           <div aria-hidden className="app-bg app-bg-pattern" />
         ) : null}
-        <Nav />
+        <I18n lang={lang} />
+        <Nav lang={lang} />
         <main className="mx-auto max-w-[1400px] px-4 py-6 md:px-6">{children}</main>
       </body>
     </html>
