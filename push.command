@@ -2,7 +2,7 @@
 # Pushes the latest Breakboard code to GitHub (pannatron/breakboard)
 cd "$(dirname "$0")"
 git add -A
-git commit -m "เพิ่ม: พื้นหลังหลายรูป เฟดสลับอัตโนมัติ
+git commit -m "พื้นหลังแบบคอลลาจ: การ์ดเอียงกระจายทั้งหน้า ลอยและสลับทีละใบ
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_013pVqtMyCShaC4VQUWWynRh"

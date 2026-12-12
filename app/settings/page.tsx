@@ -58,7 +58,7 @@ export default function SettingsPage() {
       <section className="card space-y-4 p-5">
         <h2 className="font-semibold">รูปพื้นหลังของร้าน</h2>
         <p className="text-sm text-muted">
-          ใส่ได้หลายรูป (สูงสุด 20) ถ้ามีมากกว่า 1 รูป พื้นหลังจะค่อยๆ เฟดสลับรูปเอง ระบบจะย่อรูป ทำให้จาง และเบลอเล็กน้อยให้ ตัวเลขยังอ่านชัด
+          ใส่ได้หลายรูป (สูงสุด 20) พื้นหลังจะเรียงรูปเป็นการ์ดเอียงๆ กระจายทั้งหน้า ลอยขึ้นลงเบาๆ และสลับรูปทีละใบ ระบบจะทำให้จางให้ ตัวเลขยังอ่านชัด
         </p>
         {look?.images.length ? (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
@@ -130,7 +130,7 @@ export default function SettingsPage() {
           <p className="text-xs text-muted">แนะนำ 10–20% ถ้าเข้มกว่านี้ตัวหนังสือจะอ่านยาก</p>
         </div>
         <div>
-          <label className="label">เปลี่ยนรูปทุก {interval} วินาที</label>
+          <label className="label">สลับรูปทีละใบ ทุก {interval} วินาที</label>
           <input
             type="range"
             min={4}
