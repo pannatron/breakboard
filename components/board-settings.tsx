@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { Board, Prize, Promo } from "@/lib/calc";
 import { api, ErrorBox } from "./ui";
 
@@ -17,8 +18,10 @@ export function BoardSettings({
   reload: () => Promise<void>;
 }) {
   const b = data.board;
+  const router = useRouter();
   const [form, setForm] = useState({
     name: b.name,
+    total_sp: b.total_sp,
     price_per_sp: b.price_per_sp,
     buyback_amount: b.buyback_amount,
     slots_per_row: b.slots_per_row || 10,
@@ -28,6 +31,10 @@ export function BoardSettings({
     promos: (b.promos || []) as Promo[],
   });
   const [prizes, setPrizes] = useState(data.prizes.map((p) => ({ ...p })));
+  const [removed, setRemoved] = useState<number[]>([]);
+  const drawnPrizeIds = new Set(
+    ((data as { draws?: { prize_id: number | null; voided: boolean }[] }).draws || []).filter((d) => !d.voided && d.prize_id).map((d) => d.prize_id!)
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,10 +43,16 @@ export function BoardSettings({
     setError(null);
     try {
       const d = await api(`/api/boards/${b.id}`, { method: "PATCH", json: form });
+      for (const id of removed) await api(`/api/prizes/${id}`, { method: "DELETE" });
       for (const p of prizes) {
+        if (p.id < 0) {
+          if (!p.name.trim() && !p.number) continue;
+          await api(`/api/boards/${b.id}/prizes`, { method: "POST", json: { number: p.number, name: p.name, value: p.value } });
+          continue;
+        }
         const orig = data.prizes.find((x) => x.id === p.id)!;
-        if (orig.value !== p.value || orig.name !== p.name)
-          await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { name: p.name, value: p.value } });
+        if (orig.value !== p.value || orig.name !== p.name || orig.number !== p.number)
+          await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { name: p.name, value: p.value, number: p.number } });
       }
       onSaved(d);
       await reload();
@@ -65,7 +78,21 @@ export function BoardSettings({
     }
   };
 
-  const F = ({ label, k, suffix }: { label: string; k: "price_per_sp" | "buyback_amount" | "sellback_pct" | "base_card_cost" | "slots_per_row"; suffix: string }) => (
+  const removeBoard = async () => {
+    const typed = prompt(`ลบกระดาน "${b.name}" ทั้งหมด รวมรายการจุ่ม ยอดเครดิต และการชำระของกระดานนี้ ลบแล้วกู้คืนไม่ได้\n\nพิมพ์ชื่อกระดานเพื่อยืนยัน:`);
+    if (typed == null) return;
+    if (typed.trim() !== b.name.trim()) return setError("ชื่อกระดานไม่ตรง ยังไม่ได้ลบ");
+    setBusy(true);
+    try {
+      await api(`/api/boards/${b.id}`, { method: "DELETE" });
+      router.push("/");
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const F = ({ label, k, suffix }: { label: string; k: "total_sp" | "price_per_sp" | "buyback_amount" | "sellback_pct" | "base_card_cost" | "slots_per_row"; suffix: string }) => (
     <div>
       <label className="label">{label}</label>
       <div className="relative">
@@ -90,6 +117,7 @@ export function BoardSettings({
         </div>
         <div className="grid gap-3 md:grid-cols-2">
           {F({ label: "ราคาต่อ SP", k: "price_per_sp", suffix: "฿" })}
+          {F({ label: "จำนวนซองทั้งกระดาน", k: "total_sp", suffix: "SP" })}
           {F({ label: "Buyback ใบที่ไม่โดน", k: "buyback_amount", suffix: "฿" })}
           {F({ label: "รับซื้อคืนรางวัล (ค่าเริ่มต้น)", k: "sellback_pct", suffix: "%" })}
           {F({ label: "ต้นทุนการ์ดใบไม่โดน (เฉลี่ย)", k: "base_card_cost", suffix: "฿" })}
@@ -118,22 +146,57 @@ export function BoardSettings({
           <input className="field" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         </div>
         <div>
-          <label className="label">มูลค่าการ์ดรางวัล (ใช้คำนวณความเสี่ยงและยอดขายคืน)</label>
-          <div className="max-h-64 space-y-1 overflow-y-auto">
-            {prizes.map((p, i) => (
-              <div key={p.id} className="flex items-center gap-2">
-                <span className="num w-14 text-xs text-gold">{p.is_last_one ? "LAST" : `No.${p.number}`}</span>
-                <input className="field" value={p.name} onChange={(e) => setPrizes(prizes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-                <input className="field num w-36" value={p.value.toLocaleString("en-US")} onChange={(e) => setPrizes(prizes.map((x, j) => (j === i ? { ...x, value: n(e.target.value) } : x)))} />
-              </div>
-            ))}
+          <label className="label">รางวัล (เลข · ชื่อ · มูลค่า) แก้เลข เพิ่ม หรือลบได้ ถ้ายังไม่มีคนได้</label>
+          <div className="max-h-72 space-y-1 overflow-y-auto">
+            {prizes.map((p, i) => {
+              const drawn = drawnPrizeIds.has(p.id);
+              return (
+                <div key={p.id} className="flex items-center gap-2">
+                  {p.is_last_one ? (
+                    <span className="num w-16 text-center text-xs font-bold text-gold">LAST ONE</span>
+                  ) : (
+                    <input
+                      className="field num w-16 text-center"
+                      title={drawn ? "มีคนได้รางวัลนี้แล้ว เปลี่ยนเลขไม่ได้" : "เลขรางวัล"}
+                      disabled={drawn}
+                      value={p.number ?? ""}
+                      onChange={(e) => setPrizes(prizes.map((x, j) => (j === i ? { ...x, number: n(e.target.value) || null } : x)))}
+                    />
+                  )}
+                  <input className="field" placeholder="ชื่อการ์ด" value={p.name} onChange={(e) => setPrizes(prizes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                  <input className="field num w-32" value={p.value.toLocaleString("en-US")} onChange={(e) => setPrizes(prizes.map((x, j) => (j === i ? { ...x, value: n(e.target.value) } : x)))} />
+                  <button
+                    className="w-6 text-sm text-muted hover:text-hit disabled:opacity-30"
+                    title={drawn ? "มีคนได้รางวัลนี้แล้ว ลบไม่ได้" : "ลบรางวัล"}
+                    disabled={drawn || p.is_last_one}
+                    onClick={() => {
+                      if (p.id > 0) setRemoved([...removed, p.id]);
+                      setPrizes(prizes.filter((_, j) => j !== i));
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
           </div>
+          <button
+            className="btn-ghost mt-2 text-xs"
+            onClick={() => setPrizes([...prizes, { id: -Date.now(), board_id: b.id, number: null, name: "", value: 0, is_last_one: false, sort: 999 } as Prize])}
+          >
+            + เพิ่มรางวัล
+          </button>
         </div>
         <ErrorBox error={error} />
-        <div className="flex justify-between gap-2">
-          <button className={b.status === "open" ? "btn-danger" : "btn-ghost"} onClick={toggleStatus} disabled={busy}>
-            {b.status === "open" ? "ปิดกระดาน" : "เปิดกระดานอีกครั้ง"}
-          </button>
+        <div className="flex flex-wrap justify-between gap-2">
+          <div className="flex gap-2">
+            <button className={b.status === "open" ? "btn-danger" : "btn-ghost"} onClick={toggleStatus} disabled={busy}>
+              {b.status === "open" ? "ปิดกระดาน" : "เปิดกระดานอีกครั้ง"}
+            </button>
+            <button className="btn-ghost text-hit" onClick={removeBoard} disabled={busy}>
+              ลบกระดาน
+            </button>
+          </div>
           <div className="flex gap-2">
             <button className="btn-ghost" onClick={onClose}>
               ยกเลิก

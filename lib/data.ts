@@ -122,6 +122,19 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   };
   if (patch.name != null) set("name", patch.name);
   if (patch.price_per_sp != null) set("price_per_sp", Math.round(patch.price_per_sp));
+  if (patch.total_sp != null && Number(patch.total_sp) !== board.total_sp) {
+    const total = Math.round(Number(patch.total_sp));
+    if (!(total > 0 && total <= 2000)) throw new AppError("จำนวน SP ต้องอยู่ระหว่าง 1-2000");
+    const used = await q1(
+      `SELECT COUNT(*)::int AS sold, COALESCE(MAX(slot_no),0)::int AS max_slot, COALESCE(MAX(number),0)::int AS max_num
+       FROM draws WHERE board_id=$1 AND NOT voided AND kind='draw'`,
+      [id]
+    );
+    const maxPrize = await q1(`SELECT COALESCE(MAX(number),0)::int AS n FROM prizes WHERE board_id=$1`, [id]);
+    const floor = Math.max(used!.sold, used!.max_slot, used!.max_num, maxPrize!.n);
+    if (total < floor) throw new AppError(`ลด SP เหลือ ${total} ไม่ได้ เพราะมีซอง/เลข/รางวัลถึง ${floor} แล้ว`);
+    set("total_sp", total);
+  }
   if (patch.buyback_amount != null) set("buyback_amount", Math.round(patch.buyback_amount));
   if (patch.slots_per_row != null) set("slots_per_row", Math.max(1, Math.round(patch.slots_per_row)));
   if (patch.sellback_pct != null) set("sellback_pct", Math.round(patch.sellback_pct));
@@ -144,9 +157,58 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   );
 }
 
-export async function updatePrize(prizeId: number, patch: { name?: string; value?: number }) {
+/** A prize's number can move only while nobody has drawn it, and only to a number nobody has drawn. */
+async function checkPrizeNumber(boardId: number, number: number, exceptPrizeId: number | null) {
+  const board = await q1(`SELECT total_sp FROM boards WHERE id=$1`, [boardId]);
+  if (!Number.isInteger(number) || number < 1 || number > board!.total_sp) throw new AppError(`เลขรางวัลต้องอยู่ระหว่าง 1-${board!.total_sp}`);
+  const clash = await q1(`SELECT id FROM prizes WHERE board_id=$1 AND number=$2 AND id<>$3`, [boardId, number, exceptPrizeId ?? 0]);
+  if (clash) throw new AppError(`มีรางวัลเลข ${number} อยู่แล้ว`);
+  const drawn = await q1(`SELECT id FROM draws WHERE board_id=$1 AND number=$2 AND NOT voided`, [boardId, number]);
+  if (drawn) throw new AppError(`เลข ${number} มีคนจับได้ไปแล้ว ตั้งเป็นเลขรางวัลไม่ได้`);
+}
+
+export async function addPrize(boardId: number, input: { number: number; name: string; value: number }) {
+  if (!input.name?.trim()) throw new AppError("ใส่ชื่อรางวัล");
+  await checkPrizeNumber(boardId, Number(input.number), null);
+  const sort = await q1(`SELECT COALESCE(MAX(sort),0)::int + 1 AS s FROM prizes WHERE board_id=$1`, [boardId]);
+  await q(`INSERT INTO prizes(board_id, number, name, value, is_last_one, sort) VALUES ($1,$2,$3,$4,false,$5)`, [
+    boardId,
+    Number(input.number),
+    input.name.trim(),
+    Math.round(Number(input.value) || 0),
+    sort!.s,
+  ]);
+  await audit("prize.create", `เพิ่มรางวัลเลข ${input.number} "${input.name}"`, { boardId });
+}
+
+export async function deletePrize(prizeId: number) {
   const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
   if (!p) throw new AppError("ไม่พบรางวัล", 404);
+  const drawn = await q1(`SELECT id FROM draws WHERE prize_id=$1 AND NOT voided`, [prizeId]);
+  if (drawn) throw new AppError(`รางวัล "${p.name}" มีคนได้ไปแล้ว ลบไม่ได้ (ยกเลิกรายการจุ่มนั้นก่อน)`);
+  await q(`UPDATE draws SET prize_id=NULL WHERE prize_id=$1`, [prizeId]);
+  await q(`DELETE FROM prizes WHERE id=$1`, [prizeId]);
+  await audit("prize.delete", `ลบรางวัล${p.number ? `เลข ${p.number} ` : " "}"${p.name}"`, { boardId: p.board_id });
+}
+
+/** Deletes a board with its envelopes, turns, prizes and the payments recorded against it. */
+export async function deleteBoard(id: number) {
+  const b = await q1(`SELECT * FROM boards WHERE id=$1`, [id]);
+  if (!b) throw new AppError("ไม่พบกระดาน", 404);
+  await q(`DELETE FROM payments WHERE board_id=$1`, [id]);
+  await q(`DELETE FROM boards WHERE id=$1`, [id]);
+  await audit("board.delete", `ลบกระดาน "${b.name}" (${b.total_sp} SP)`, { detail: { boardId: id, name: b.name } });
+}
+
+export async function updatePrize(prizeId: number, patch: { name?: string; value?: number; number?: number }) {
+  const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
+  if (!p) throw new AppError("ไม่พบรางวัล", 404);
+  if (patch.number != null && !p.is_last_one && Number(patch.number) !== p.number) {
+    const drawn = await q1(`SELECT id FROM draws WHERE prize_id=$1 AND NOT voided`, [prizeId]);
+    if (drawn) throw new AppError(`รางวัล "${p.name}" มีคนได้ไปแล้ว เปลี่ยนเลขไม่ได้`);
+    await checkPrizeNumber(p.board_id, Number(patch.number), prizeId);
+    await q(`UPDATE prizes SET number=$1 WHERE id=$2`, [Number(patch.number), prizeId]);
+  }
   await q(`UPDATE prizes SET name=COALESCE($1,name), value=COALESCE($2,value) WHERE id=$3`, [
     patch.name ?? null,
     patch.value != null ? Math.round(patch.value) : null,
