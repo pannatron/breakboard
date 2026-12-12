@@ -1,8 +1,10 @@
-import { getSetting } from "@/lib/settings";
+import { bgImageData } from "@/lib/settings";
 
-// Public: the shop's background photo (also shown on customer links).
-export async function GET() {
-  const data = await getSetting("bg_image");
+// Public: one of the shop's background photos (also shown on customer links). ?id=<photo id>
+export async function GET(req: Request) {
+  const id = new URL(req.url).searchParams.get("id") || "legacy";
+  if (!/^[a-z0-9]+$/.test(id)) return new Response("bad id", { status: 400 });
+  const data = await bgImageData(id);
   if (!data) return new Response("not found", { status: 404 });
   const m = data.match(/^data:(image\/[a-z+]+);base64,(.+)$/);
   if (!m) return new Response("bad image", { status: 500 });

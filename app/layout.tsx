@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Nav } from "@/components/nav";
 import { getLook } from "@/lib/settings";
+import { BgRotator } from "@/components/bg-rotator";
 
 export const dynamic = "force-dynamic";
 
@@ -22,12 +23,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         />
       </head>
       <body className="min-h-screen font-sans antialiased">
-        {look.bgVersion ? (
-          <div
-            aria-hidden
-            className="app-bg app-bg-photo"
-            style={{ backgroundImage: `url(/api/bg?v=${look.bgVersion})`, opacity: look.bgOpacity / 100 }}
-          />
+        {look.images.length ? (
+          <BgRotator images={look.images} opacity={look.bgOpacity} interval={look.interval} />
         ) : look.pattern ? (
           <div aria-hidden className="app-bg app-bg-pattern" />
         ) : null}

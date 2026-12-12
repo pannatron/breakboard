@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ErrorBox } from "@/components/ui";
 
-type Look = { bgVersion: string | null; bgOpacity: number; pattern: boolean };
+type Look = { images: string[]; bgOpacity: number; interval: number; pattern: boolean };
 
 async function toDataUrl(file: File, maxSide = 1600): Promise<string> {
   const bmp = await createImageBitmap(file);
@@ -19,6 +19,8 @@ export default function SettingsPage() {
   const router = useRouter();
   const [look, setLook] = useState<Look | null>(null);
   const [opacity, setOpacity] = useState(14);
+  const [interval, setIntervalSec] = useState(10);
+  const [progress, setProgress] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,6 +28,7 @@ export default function SettingsPage() {
     api<Look>("/api/settings").then((l) => {
       setLook(l);
       setOpacity(l.bgOpacity);
+      setIntervalSec(l.interval);
     });
   }, []);
 
@@ -36,6 +39,7 @@ export default function SettingsPage() {
       const l = await api<Look>("/api/settings", { method: "PUT", json: body });
       setLook(l);
       setOpacity(l.bgOpacity);
+      setIntervalSec(l.interval);
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -54,44 +58,60 @@ export default function SettingsPage() {
       <section className="card space-y-4 p-5">
         <h2 className="font-semibold">รูปพื้นหลังของร้าน</h2>
         <p className="text-sm text-muted">
-          ใช้รูปที่ร้านเป็นเจ้าของ เช่น รูปหน้าร้าน ภาพไลฟ์ หรือโลโก้ร้าน ระบบจะทำให้จางและเบลอเล็กน้อยให้ ตัวเลขยังอ่านชัด
+          ใส่ได้หลายรูป (สูงสุด 20) ถ้ามีมากกว่า 1 รูป พื้นหลังจะค่อยๆ เฟดสลับรูปเอง ระบบจะย่อรูป ทำให้จาง และเบลอเล็กน้อยให้ ตัวเลขยังอ่านชัด
         </p>
-        {look?.bgVersion ? (
-          <div className="relative h-40 overflow-hidden rounded-xl border border-line bg-ink">
-            <div
-              className="absolute inset-0 bg-cover bg-center"
-              style={{ backgroundImage: `url(/api/bg?v=${look.bgVersion})`, opacity: opacity / 100, filter: "blur(2px)" }}
-            />
-            <div className="relative grid h-full place-items-center text-sm text-muted">ตัวอย่างความจาง {opacity}%</div>
+        {look?.images.length ? (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {look.images.map((id, k) => (
+              <div key={id} className="group relative aspect-video overflow-hidden rounded-lg border border-line bg-ink">
+                <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(/api/bg?id=${id})` }} />
+                <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 text-xs">{k + 1}</span>
+                <button
+                  className="absolute right-1 top-1 rounded-full bg-black/70 px-2 text-sm text-white hover:bg-hit"
+                  title="ลบรูปนี้"
+                  disabled={busy}
+                  onClick={() => confirm("ลบรูปนี้ออกจากพื้นหลัง?") && save({ remove: id })}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="grid h-24 place-items-center rounded-xl border border-dashed border-line text-sm text-muted">ยังไม่ได้ใส่รูป</div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="btn-gold cursor-pointer">
-            {look?.bgVersion ? "เปลี่ยนรูป" : "อัปโหลดรูป"}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className={`btn-gold cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`}>
+            + เพิ่มรูป (เลือกได้หลายรูป)
             <input
               type="file"
               accept="image/*"
+              multiple
               className="hidden"
               disabled={busy}
               onChange={async (e) => {
-                const f = e.target.files?.[0];
+                const files = [...(e.target.files || [])];
                 e.target.value = "";
-                if (!f) return;
+                setBusy(true);
+                setError(null);
                 try {
-                  await save({ image: await toDataUrl(f) });
+                  let l: Look | null = null;
+                  for (let k = 0; k < files.length; k++) {
+                    setProgress(`กำลังอัปโหลด ${k + 1}/${files.length}`);
+                    l = await api<Look>("/api/settings", { method: "PUT", json: { add: await toDataUrl(files[k]) } });
+                    setLook(l);
+                  }
+                  router.refresh();
                 } catch (err) {
                   setError((err as Error).message);
+                } finally {
+                  setProgress(null);
+                  setBusy(false);
                 }
               }}
             />
           </label>
-          {look?.bgVersion && (
-            <button className="btn-ghost text-hit" disabled={busy} onClick={() => confirm("ลบรูปพื้นหลัง?") && save({ image: null })}>
-              ลบรูป
-            </button>
-          )}
+          {progress && <span className="text-sm text-gold">{progress}</span>}
         </div>
         <div>
           <label className="label">ความจางของรูป: {opacity}%</label>
@@ -108,6 +128,21 @@ export default function SettingsPage() {
             onKeyUp={() => save({ opacity })}
           />
           <p className="text-xs text-muted">แนะนำ 10–20% ถ้าเข้มกว่านี้ตัวหนังสือจะอ่านยาก</p>
+        </div>
+        <div>
+          <label className="label">เปลี่ยนรูปทุก {interval} วินาที</label>
+          <input
+            type="range"
+            min={4}
+            max={60}
+            step={1}
+            value={interval}
+            className="w-full accent-[var(--color-gold)]"
+            onChange={(e) => setIntervalSec(Number(e.target.value))}
+            onMouseUp={() => save({ interval })}
+            onTouchEnd={() => save({ interval })}
+            onKeyUp={() => save({ interval })}
+          />
         </div>
       </section>
 
