@@ -17,6 +17,13 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
   const [players, setPlayers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  // "✎ แก้ไข" on the board list opens straight into the settings box.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("edit") === "1") {
+      setShowSettings(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
   const [closing, setClosing] = useState(false);
   const router = useRouter();
 

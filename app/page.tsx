@@ -12,9 +12,11 @@ export default function Dashboard() {
   const [month, setMonth] = useState<Month | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cfg, setCfg] = useState<{ ai: string | null; db: string; auth: boolean } | null>(null);
+  const [deleting, setDeleting] = useState<Item | null>(null);
 
+  const loadBoards = () => api<Item[]>("/api/boards").then(setItems).catch((e) => setError(e.message));
   useEffect(() => {
-    api<Item[]>("/api/boards").then(setItems).catch((e) => setError(e.message));
+    loadBoards();
     api<Month>(`/api/reports?month=${currentMonth()}`).then(setMonth).catch(() => {});
     api<typeof cfg>("/api/config").then(setCfg).catch(() => {});
   }, []);
@@ -61,7 +63,7 @@ export default function Dashboard() {
       {open.length > 0 && (
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {open.map((i) => (
-            <BoardCard key={i.board.id} item={i} />
+            <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />
           ))}
         </section>
       )}
@@ -70,19 +72,83 @@ export default function Dashboard() {
           <h2 className="text-sm font-medium text-muted">ปิดแล้ว</h2>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {closed.map((i) => (
-              <BoardCard key={i.board.id} item={i} />
+              <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />
             ))}
           </div>
         </section>
+      )}
+      {deleting && (
+        <DeleteBoard
+          item={deleting}
+          onClose={() => setDeleting(null)}
+          onDone={() => {
+            setDeleting(null);
+            loadBoards();
+            api<Month>(`/api/reports?month=${currentMonth()}`).then(setMonth).catch(() => {});
+          }}
+        />
       )}
     </div>
   );
 }
 
-function BoardCard({ item: { board, stats } }: { item: Item }) {
+/** Asks twice in one box: shows what will be lost, needs a tick, then the red button. */
+function DeleteBoard({ item: { board, stats }, onClose, onDone }: { item: Item; onClose: () => void; onDone: () => void }) {
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hasSales = stats.soldSp > 0;
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/boards/${board.id}`, { method: "DELETE" });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
+      <div className="card w-full max-w-md space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-lg font-semibold text-hit">ลบกระดานนี้?</h2>
+        <div className="rounded-xl border border-line bg-panel2 p-3">
+          <div className="font-semibold">{board.name}</div>
+          <div className="num mt-1 text-sm text-muted">
+            ขายแล้ว {stats.soldSp}/{board.total_sp} SP · ค่าจุ่มรวม {baht(stats.revenue)}
+          </div>
+        </div>
+        {hasSales ? (
+          <p className="text-sm text-warn">
+            กระดานนี้มีรายการจุ่มแล้ว ถ้าลบ รายการจุ่ม ยอดเครดิตลูกค้า และยอดชำระของกระดานนี้จะหายหมด ถ้าแค่จบกระดาน แนะนำกด "ปิดกระดาน" ในหน้าแก้ไขแทน ประวัติจะยังอยู่
+          </p>
+        ) : (
+          <p className="text-sm text-muted">ยังไม่มีรายการจุ่ม ลบได้เลยโดยไม่กระทบยอดลูกค้า</p>
+        )}
+        <label className="flex items-center gap-3 text-sm">
+          <input type="checkbox" className="h-5 w-5 accent-[var(--color-hit)]" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+          เข้าใจแล้ว ลบถาวร กู้คืนไม่ได้
+        </label>
+        <ErrorBox error={error} />
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose} disabled={busy}>
+            ยกเลิก
+          </button>
+          <button className="btn-danger" onClick={remove} disabled={!sure || busy}>
+            {busy ? "กำลังลบ…" : "ลบกระดาน"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BoardCard({ item: { board, stats }, onDelete }: { item: Item; onDelete: () => void }) {
   const progress = stats.soldSp / board.total_sp;
   return (
-    <Link href={`/boards/${board.id}`} className="card block p-4 transition hover:border-gold/60">
+    <div className="card group flex flex-col transition hover:border-gold/60">
+    <Link href={`/boards/${board.id}`} className="block flex-1 p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="font-semibold">{board.name}</div>
@@ -121,5 +187,20 @@ function BoardCard({ item: { board, stats } }: { item: Item }) {
         </div>
       )}
     </Link>
+      <div className="flex items-center gap-1 border-t border-line px-3 py-2 text-sm">
+        <Link href={`/boards/${board.id}`} className="rounded-md px-2.5 py-1 font-semibold text-gold hover:bg-white/10">
+          เปิด →
+        </Link>
+        <Link href={`/boards/${board.id}?edit=1`} className="rounded-md px-2.5 py-1 text-muted hover:bg-white/10 hover:text-white">
+          ✎ แก้ไข
+        </Link>
+        <Link href={`/boards/${board.id}/report`} className="rounded-md px-2.5 py-1 text-muted hover:bg-white/10 hover:text-white">
+          สรุป
+        </Link>
+        <button onClick={onDelete} className="ml-auto rounded-md px-2.5 py-1 text-muted hover:bg-hit/15 hover:text-hit">
+          🗑 ลบ
+        </button>
+      </div>
+    </div>
   );
 }
