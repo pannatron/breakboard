@@ -25,6 +25,7 @@ export function BoardSettings({
     price_per_sp: b.price_per_sp,
     buyback_amount: b.buyback_amount,
     slots_per_row: b.slots_per_row || 10,
+    allow_repeat: b.allow_repeat !== false,
     sellback_pct: b.sellback_pct,
     base_card_cost: b.base_card_cost,
     notes: b.notes || "",
@@ -123,6 +124,20 @@ export function BoardSettings({
           {F({ label: "ต้นทุนการ์ดใบไม่โดน (เฉลี่ย)", k: "base_card_cost", suffix: "฿" })}
           {F({ label: "ซองต่อแถว", k: "slots_per_row", suffix: "ซอง" })}
         </div>
+        <label className="flex items-start gap-3 rounded-xl border border-line px-3 py-2.5 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-5 w-5 accent-[var(--color-gold)]"
+            checked={form.allow_repeat}
+            onChange={(e) => setForm({ ...form, allow_repeat: e.target.checked })}
+          />
+          <span>
+            ใส่ซองหรือเลขซ้ำได้ (เติมซองกลับ)
+            <span className="block text-xs text-muted">
+              เปิดไว้: ซองที่เปิดแล้วเติมเลขเดิมกลับเข้าไปขายต่อได้ ขายเกินจำนวนซองได้ ถ้าเลขรางวัลออกซ้ำจะนับเป็นโดนรางวัลอีกครั้ง · ปิดไว้: ระบบกันเลขกับซองซ้ำให้
+            </span>
+          </span>
+        </label>
         <p className="text-xs text-muted">การเปลี่ยนค่าเหล่านี้มีผลกับรายการใหม่เท่านั้น รายการที่บันทึกไปแล้วคงยอดเดิมไว้</p>
         <div>
           <label className="label">โปรโมชัน</label>

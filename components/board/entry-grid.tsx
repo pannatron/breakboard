@@ -22,6 +22,8 @@ export function EntryGrid({
   const { board, prizes, draws, turns } = data;
   const per = perRow(board);
   const total = board.total_sp;
+  // Refills: the same envelope and number may come up again (board setting, on by default).
+  const repeat = board.allow_repeat !== false;
   const isOpen = board.status === "open";
 
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
@@ -83,7 +85,7 @@ export function EntryGrid({
   const numberError = (v: number) => {
     if (!v) return null;
     if (v < 1 || v > total) return `เลขต้องอยู่ 1-${total}`;
-    if (usedNumbers.has(v)) {
+    if (!repeat && usedNumbers.has(v)) {
       const d = live.find((x) => x.number === v);
       return `เลข ${v} ออกไปแล้ว (${nameByTurn.get(d!.turn_id) || ""})`;
     }
@@ -94,12 +96,15 @@ export function EntryGrid({
     if (!n) return null;
     const v = Number(n);
     if (v < 1 || v > total) return `เลขต้องอยู่ 1-${total}`;
-    if (usedNumbers.has(v)) {
+    if (!repeat && usedNumbers.has(v)) {
       const d = live.find((x) => x.number === v);
       return `เลข ${v} ออกไปแล้ว (${nameByTurn.get(d!.turn_id) || ""})`;
     }
     return null;
   };
+  // Shown after saving when an envelope or number was used before (a refill).
+  const refillNote = (slot: number, number: number) =>
+    repeat && (bySlot.has(slot) || usedNumbers.has(number)) ? " · เติมซ้ำ (ซองหรือเลขนี้เคยออกแล้ว)" : "";
 
   const save = async (slot: number, override?: Draft) => {
     const dr = override || drafts[slot];
@@ -150,7 +155,7 @@ export function EntryGrid({
       });
       setLastName(name);
       if (override) {
-        setQuickMsg({ text: `บันทึกแล้ว: ${name} ${Math.ceil(total / per) > 1 ? `แถว ${fromSlot(slot, per).row} ซอง ${fromSlot(slot, per).env}` : `ซอง ${slot}`} → เลข ${number}${hit ? ` 🎉 ${prizeByNumber.get(number)!.name}` : ""}`, bad: false });
+        setQuickMsg({ text: `บันทึกแล้ว: ${name} ${Math.ceil(total / per) > 1 ? `แถว ${fromSlot(slot, per).row} ซอง ${fromSlot(slot, per).env}` : `ซอง ${slot}`} → เลข ${number}${hit ? ` 🎉 ${prizeByNumber.get(number)!.name}` : ""}${refillNote(slot, number)}`, bad: false });
         return;
       }
       // Jump to the next free envelope; leaving the name empty keeps the same player.
@@ -202,7 +207,7 @@ export function EntryGrid({
     const err =
       slot > total || (row && (row > maxRowCount || env > per))
         ? `กระดานมี ${maxRowCount} แถว แถวละ ${per} ซอง`
-        : bySlot.has(slot)
+        : !repeat && bySlot.has(slot)
           ? `${fromSlotText(slot, per)} เปิดไปแล้ว`
           : numberError(number);
     if (err) return setErrors((x) => ({ ...x, [-d.id]: err }));
@@ -310,7 +315,7 @@ export function EntryGrid({
               if (row && (row > Math.ceil(total / per) || env > per)) return setQuickMsg({ text: `มี ${Math.ceil(total / per)} แถว แถวละ ${per} ซอง`, bad: true });
               const slot = row ? (row - 1) * per + env : env;
               if (slot > total) return setQuickMsg({ text: `กระดานมี ${total} ซอง`, bad: true });
-              if (bySlot.has(slot)) return setQuickMsg({ text: `${maxRowCount > 1 ? `แถว ${fromSlot(slot, per).row} ` : ""}ซอง ${maxRowCount > 1 ? fromSlot(slot, per).env : slot} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`, bad: true });
+              if (!repeat && bySlot.has(slot)) return setQuickMsg({ text: `${maxRowCount > 1 ? `แถว ${fromSlot(slot, per).row} ` : ""}ซอง ${maxRowCount > 1 ? fromSlot(slot, per).env : slot} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`, bad: true });
               await save(slot, { name, number: String(number) });
               setQuick((q) => ({ ...q, env: "", number: "" }));
               setTimeout(() => qEnv.current?.focus(), 30);

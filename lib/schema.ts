@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS boards (
 );
 
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS slots_per_row INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE boards ADD COLUMN IF NOT EXISTS allow_repeat BOOLEAN NOT NULL DEFAULT true;
 
 CREATE TABLE IF NOT EXISTS prizes (
   id SERIAL PRIMARY KEY,
@@ -70,8 +71,12 @@ CREATE TABLE IF NOT EXISTS draws (
   voided BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS draws_board_slot ON draws(board_id, slot_no) WHERE NOT voided AND slot_no IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS draws_board_number ON draws(board_id, number) WHERE NOT voided AND number IS NOT NULL;
+-- Envelopes can be refilled with the same number in the same spot, so these are no longer unique.
+-- (The app still blocks repeats on boards where allow_repeat is turned off.)
+DROP INDEX IF EXISTS draws_board_slot;
+DROP INDEX IF EXISTS draws_board_number;
+CREATE INDEX IF NOT EXISTS draws_board_slot_i ON draws(board_id, slot_no);
+CREATE INDEX IF NOT EXISTS draws_board_number_i ON draws(board_id, number);
 CREATE INDEX IF NOT EXISTS draws_player ON draws(player_id);
 
 CREATE TABLE IF NOT EXISTS payments (

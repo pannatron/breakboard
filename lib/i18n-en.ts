@@ -2,6 +2,10 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "ใส่ซองหรือเลขซ้ำได้ (เติมซองกลับ)": "Allow repeat envelopes and numbers (refills)",
+  "เปิดไว้: ซองที่เปิดแล้วเติมเลขเดิมกลับเข้าไปขายต่อได้ ขายเกินจำนวนซองได้ ถ้าเลขรางวัลออกซ้ำจะนับเป็นโดนรางวัลอีกครั้ง · ปิดไว้: ระบบกันเลขกับซองซ้ำให้": "On: an opened envelope can be refilled with the same number and sold again, the board can sell past its envelope count, and a prize number that comes up again counts as a prize hit again · Off: repeat envelopes and numbers are blocked",
+  "· เติมซ้ำ (ซองหรือเลขนี้เคยออกแล้ว)": "· Refill (this envelope or number came up before)",
+  "เติมซ้ำ (ซองหรือเลขนี้เคยออกแล้ว)": "Refill (this envelope or number came up before)",
   "เปลี่ยนรูปพื้นหลังร้าน": "Shop background photo changed",
   "คีย์": "keyed",
   "ใส่ได้หลายรูป (สูงสุด 20) พื้นหลังจะเรียงรูปเป็นการ์ดเอียงๆ กระจายทั้งหน้า ลอยขึ้นลงเบาๆ และสลับรูปทีละใบ ระบบจะทำให้จางให้ ตัวเลขยังอ่านชัด": "Add several photos (up to 20). The background lays them out as tilted cards across the page, floating gently and swapping one at a time. They are faded automatically so numbers stay readable",

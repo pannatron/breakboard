@@ -48,6 +48,7 @@ export type BoardInput = {
   price_per_sp: number;
   total_sp: number;
   slots_per_row?: number;
+  allow_repeat?: boolean;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -137,6 +138,7 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   }
   if (patch.buyback_amount != null) set("buyback_amount", Math.round(patch.buyback_amount));
   if (patch.slots_per_row != null) set("slots_per_row", Math.max(1, Math.round(patch.slots_per_row)));
+  if (patch.allow_repeat != null) set("allow_repeat", !!patch.allow_repeat);
   if (patch.sellback_pct != null) set("sellback_pct", Math.round(patch.sellback_pct));
   if (patch.base_card_cost != null) set("base_card_cost", Math.round(patch.base_card_cost));
   if (patch.promos != null) set("promos", JSON.stringify(patch.promos), "::jsonb");
@@ -292,7 +294,8 @@ export async function createTurn(input: TurnInput) {
   const remaining = board.total_sp - live.length;
   const n = input.draws.length;
   if (!n) throw new AppError("ยังไม่มีรายการจุ่ม");
-  if (n > remaining) throw new AppError(`กระดานเหลือแค่ ${remaining} SP`);
+  // With refills the board can sell more than its envelope count.
+  if (!board.allow_repeat && n > remaining) throw new AppError(`กระดานเหลือแค่ ${remaining} SP`);
 
   const per = perRow(board);
   const usedSlots = new Set(live.map((d) => d.slot_no));
@@ -310,8 +313,10 @@ export async function createTurn(input: TurnInput) {
         throw new AppError(`${row}: ${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
     }
     const slotNo = d.slotNo!, number = d.number!;
-    if (usedSlots.has(slotNo) || seenSlots.has(slotNo)) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
-    if (usedNumbers.has(number) || seenNumbers.has(number)) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
+    if (!board.allow_repeat) {
+      if (usedSlots.has(slotNo) || seenSlots.has(slotNo)) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+      if (usedNumbers.has(number) || seenNumbers.has(number)) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
+    }
     seenSlots.add(slotNo);
     seenNumbers.add(number);
   });
@@ -589,8 +594,10 @@ export async function fillDraw(drawId: number, input: { slotNo: number; number: 
   ] as const)
     if (!Number.isInteger(v) || v < 1 || v > board.total_sp) throw new AppError(`${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
   const live = draws.filter((x) => !x.voided && x.kind === "draw");
-  if (live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
-  if (live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
+  if (!board.allow_repeat) {
+    if (live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+    if (live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
+  }
   const prize = prizes.find((p) => !p.is_last_one && p.number === number) || null;
   const wanted = input.resolution ?? d.resolution;
   const resolution: Resolution = prize ? "keep" : wanted === "buyback" ? "buyback" : "keep";

@@ -9,6 +9,8 @@ export type Board = {
   price_per_sp: number;
   total_sp: number;
   slots_per_row: number;
+  /** Envelopes may be refilled: the same spot and number can be drawn again. */
+  allow_repeat?: boolean;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
