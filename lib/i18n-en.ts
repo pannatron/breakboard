@@ -2,6 +2,19 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "🖼 รูปสรุป": "🖼 Summary image",
+  "รูปสรุป": "Summary image",
+  "กำลังสร้างรูป...": "Creating image...",
+  "รูปสรุปของ": "Summary image for",
+  "ส่งเข้า LINE / แชร์": "Send to LINE / Share",
+  "คัดลอกรูป": "Copy image",
+  "บันทึกรูป": "Save image",
+  "บันทึกรูปแล้ว": "Image saved",
+  "คัดลอกรูปแล้ว ไปวางในแชท LINE ได้เลย": "Image copied, paste it into the LINE chat",
+  "คัดลอกรูปไม่ได้ในเบราว์เซอร์นี้ ใช้ปุ่มบันทึกรูปแทน": "This browser can't copy images, use Save image instead",
+  "สร้างรูปไม่สำเร็จ": "Could not create the image",
+  "บนมือถือกด \"ส่งเข้า LINE / แชร์\" แล้วเลือก LINE · บนคอมกด \"คัดลอกรูป\" แล้ววางในแชท หรือกดค้างที่รูปเพื่อบันทึก": "On a phone tap \"Send to LINE / Share\" and pick LINE · On a computer press \"Copy image\" and paste it into the chat, or long-press the image to save it",
+  "กด \"รูปสรุป\" เพื่อได้รูปยอดของแต่ละคนไว้ส่งใน LINE หรือส่ง \"ลิงก์ส่วนตัว\" ให้เปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะข้อมูลของตัวเอง": "Press \"Summary image\" for a picture of each player's total to send in LINE, or send the \"private link\" they can open without logging in, showing only their own data",
   "✎ แก้ชื่อลูกค้า": "✎ Edit customer name",
   "✎ แก้ชื่อ": "✎ Edit name",
   "แก้ชื่อลูกค้าเป็น": "Change customer name to",

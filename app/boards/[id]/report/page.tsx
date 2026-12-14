@@ -5,6 +5,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { baht, fmt, pct, perRow, resolutionLabel } from "@/lib/calc";
 import { api, Badge, BalanceBadge, ErrorBox, Stat, thaiDate } from "@/components/ui";
 import { summaryText } from "@/components/board/ledger-panel";
+import { SlipButton } from "@/components/board/player-slip";
 import type { BoardData } from "@/components/board/types";
 
 export default function BoardReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -103,7 +104,7 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
 
       <section className="card overflow-x-auto p-4">
         <h2 className="mb-1 font-semibold">ยอดรายคน</h2>
-        <p className="mb-3 text-xs text-muted">ส่ง "ลิงก์ส่วนตัว" ให้ผู้เล่นทาง LINE ได้เลย เปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะข้อมูลของตัวเอง</p>
+        <p className="mb-3 text-xs text-muted">กด "รูปสรุป" เพื่อได้รูปยอดของแต่ละคนไว้ส่งใน LINE หรือส่ง "ลิงก์ส่วนตัว" ให้เปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะข้อมูลของตัวเอง</p>
         <table className="data stack">
           <thead>
             <tr>
@@ -135,6 +136,11 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
                 </td>
                 <td className="no-print">
                   <div className="flex flex-wrap justify-end gap-1">
+                    <SlipButton
+                      className="btn-gold px-2 py-1 text-xs"
+                      label="🖼 รูปสรุป"
+                      input={{ boardName: board.name, pricePerSp: board.price_per_sp, buyback: board.buyback_amount, perRow: per, player: p }}
+                    />
                     <button className="btn-ghost px-2 py-1 text-xs" onClick={() => copy(`s${p.id}`, summaryText(board.name, p, per, board.buyback_amount))}>
                       {copied === `s${p.id}` ? "✓" : "คัดลอกสรุป"}
                     </button>
