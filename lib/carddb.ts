@@ -25,7 +25,34 @@ export type DbCard = {
   full: string | null;
   /** true when the picture comes from the fallback source and may not exist. */
   fallback?: boolean;
+  /** Which card era the set belongs to (see ERAS). */
+  era: EraId;
+  /** Numbered past the set's official count: SR / SAR / AR / UR / HR and other secret rares. */
+  secret: boolean;
+  /** Higher = newer set. */
+  order: number;
 };
+
+export type EraId = "mega" | "sv" | "swsh" | "sm" | "xy" | "bw" | "dp" | "old" | "other";
+/** Card eras, newest first, with the years they cover. */
+export const ERAS: { id: EraId; name: string; ja: RegExp; en: RegExp }[] = [
+  { id: "mega", name: "เมก้า (2025–)", ja: /^(M\d|MC|MF|MBG|M-P)/, en: /^(me|30th)/ },
+  { id: "sv", name: "สการ์เล็ต&ไวโอเล็ต (2023–25)", ja: /^SV/, en: /^(sv|20(23|24)sv|mfb)/ },
+  { id: "swsh", name: "ซอร์ด&ชีลด์ (2020–22)", ja: /^(S\d|S-P|SC|SH|SP)/, en: /^(swsh|cel25|fut2020|20(21|22)swsh)/ },
+  { id: "sm", name: "ซัน&มูน (2017–19)", ja: /^(SM|sm)/, en: /^(sm|20(17|18|19)sm|det1)/ },
+  { id: "xy", name: "XY (2014–16)", ja: /^(XY|CP)/, en: /^(xy|g1|dc1|rc|20(14|15|16)xy|tk-xy)/ },
+  { id: "bw", name: "BW (2011–13)", ja: /^(BW|EBB|DS|SC$)/, en: /^(bw|dv1|20(11|12)bw|tk-bw)/ },
+  { id: "dp", name: "DP / HGSS (2007–10)", ja: /^(L\d|LL|DP|PT)/, en: /^(dp|pl\d|hgss|col|ru1|pop[6-9]|tk-(dp|hs))/ },
+  { id: "old", name: "ยุคเก่า (ก่อน 2007)", ja: /^(PMCG|neo|VS|web|E\d|ADV|PCG)/, en: /^(base|basep|wp|jumbo|gym|neo|si1|lc|sp|ecard|bog|ex|np|pop[1-5]|tk-ex)/ },
+];
+
+function eraOf(setId: string, lang: CardLang): EraId {
+  // Chinese gem packs (CS…) sit beside the Scarlet & Violet sets.
+  if (/^CS/.test(setId)) return "sv";
+  for (const e of ERAS) if ((lang === "en" ? e.en : e.ja).test(setId)) return e.id;
+  return "other";
+}
+const ERA_RANK: Record<EraId, number> = { mega: 9, sv: 8, swsh: 7, sm: 6, xy: 5, bw: 4, dp: 3, old: 1, other: 0 };
 
 export type DbCardDetail = DbCard & {
   rarity?: string;
@@ -47,17 +74,27 @@ async function get<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-const setNames = new Map<CardLang, Promise<Map<string, string>>>();
-/** Set id → set name for a language (loaded once per page). */
+type SetInfo = { name: string; official?: number; index: number };
+const setNames = new Map<CardLang, Promise<Map<string, SetInfo>>>();
+/** Set id → name, official card count and list position for a language (loaded once per page). */
 function sets(lang: CardLang) {
   if (!setNames.has(lang))
     setNames.set(
       lang,
-      get<{ id: string; name: string }[]>(`${API}/${lang}/sets`)
-        .then((l) => new Map(l.map((s) => [s.id, s.name])))
+      get<{ id: string; name: string; cardCount?: { official?: number } }[]>(`${API}/${lang}/sets`)
+        .then((l) => new Map(l.map((s, index) => [s.id, { name: s.name, official: s.cardCount?.official, index }])))
         .catch(() => new Map())
     );
   return setNames.get(lang)!;
+}
+
+/** Newer sets get bigger numbers. The English set list is in release order; other languages go by set number. */
+function setOrder(setId: string, lang: CardLang, info?: SetInfo) {
+  const era = ERA_RANK[eraOf(setId, lang)] * 100000;
+  if (lang === "en") return era + (info?.index ?? 0);
+  const m = setId.match(/(\d+(?:\.\d+)?)([a-zA-Z+]*)$/);
+  if (!m) return era + (/-P$/.test(setId) ? 500 : 0);
+  return era + Number(m[1]) * 100 + (m[2] ? 50 : 0);
 }
 
 const setOf = (id: string) => id.slice(0, id.lastIndexOf("-"));
@@ -65,7 +102,7 @@ const setOf = (id: string) => id.slice(0, id.lastIndexOf("-"));
 /** Our own route that fetches pictures from the hosts we trust (for sites that block cross-origin use). */
 export const proxied = (url: string) => `/api/card-db/image?u=${encodeURIComponent(url)}`;
 
-function toCard(b: Brief, lang: CardLang, names: Map<string, string>): DbCard {
+function toCard(b: Brief, lang: CardLang, names: Map<string, SetInfo>): DbCard {
   const setId = setOf(b.id);
   let thumb: string | null = null, full: string | null = null, fallback = false;
   if (b.image) {
@@ -77,7 +114,13 @@ function toCard(b: Brief, lang: CardLang, names: Map<string, string>): DbCard {
     thumb = full = proxied(u);
     fallback = true;
   }
-  return { id: b.id, lang, name: b.name, localId: b.localId, setId, setName: names.get(setId), thumb, full, fallback };
+  const info = names.get(setId);
+  const n = Number(b.localId.replace(/\D/g, ""));
+  const secret = !!info?.official && /^\d+$/.test(b.localId) && n > info.official;
+  return {
+    id: b.id, lang, name: b.name, localId: b.localId, setId, setName: info?.name, thumb, full, fallback,
+    era: eraOf(setId, lang), secret, order: setOrder(setId, lang, info),
+  };
 }
 
 /** Which language a search text is written in. */
@@ -165,7 +208,17 @@ export async function searchCards(q: string, lang: CardLang, limit = 60): Promis
   } else if (name && from) {
     // Different language: find the Pokémon in the language it was typed in, then by Pokédex number.
     const dex = await dexNumber(name, from);
-    if (dex) list = await get<Brief[]>(`${API}/${lang}/cards?dexId=eq:${dex}&pagination:itemsPerPage=250`).catch(() => []);
+    if (dex) {
+      list = await get<Brief[]>(`${API}/${lang}/cards?dexId=eq:${dex}&pagination:itemsPerPage=250`).catch(() => []);
+      // Some newer cards (e.g. ブラッキーex SV8a 217) have no Pokédex number in the database:
+      // search again by the Pokémon's name in this language and add what was missing.
+      const plain = list.map((b) => b.name).filter((n) => !/[\s&＆]/.test(n)).sort((a, b) => a.length - b.length)[0];
+      if (plain) {
+        const more = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(plain.replace(SUFFIX, "").trim())}&pagination:itemsPerPage=250`).catch(() => []);
+        const have = new Set(list.map((b) => b.id));
+        list = [...list, ...more.filter((b) => !have.has(b.id))];
+      }
+    }
     // Trainers and items have no Pokédex number: try the text as is.
     if (!list.length) list = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(name)}&${page}`).catch(() => []);
   } else if (number) {
@@ -178,12 +231,10 @@ export async function searchCards(q: string, lang: CardLang, limit = 60): Promis
     if (withSfx.length) list = withSfx;
   }
   const cards = list.map((b) => toCard(b, lang, names));
-  // Exact number first, then cards with a real picture, newest sets first within those.
-  const score = (c: DbCard) => (sameNumber(c.localId, number) ? 0 : 2) + (c.thumb && !c.fallback ? 0 : c.thumb ? 0.5 : 1);
+  // Exact number first, then newest sets first (secret rares first within a set).
+  const score = (c: DbCard) => (sameNumber(c.localId, number) ? 0 : 1);
   return cards
-    .map((c, i) => ({ c, i }))
-    .sort((a, b) => score(a.c) - score(b.c) || b.i - a.i)
-    .map((x) => x.c)
+    .sort((a, b) => score(a) - score(b) || b.order - a.order || Number(b.secret) - Number(a.secret) || a.localId.localeCompare(b.localId))
     .slice(0, limit);
 }
 

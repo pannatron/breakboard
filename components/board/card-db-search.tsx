@@ -2,7 +2,7 @@
 // Search the Pokémon card database (TCGdex) by name, set code + number, in Japanese/English/Thai/Chinese.
 // Shows pictures, set, number, rarity and market prices; the caller decides what "use this card" does.
 import { useEffect, useRef, useState } from "react";
-import { CARD_LANGS, cardDetail, searchCards, type CardLang, type DbCard, type DbCardDetail } from "@/lib/carddb";
+import { CARD_LANGS, ERAS, cardDetail, searchCards, type CardLang, type DbCard, type DbCardDetail, type EraId } from "@/lib/carddb";
 
 const LANG_KEY = "bb.cardLang";
 
@@ -24,6 +24,8 @@ export function CardDbSearch({
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState<DbCardDetail | null>(null);
   const [broken, setBroken] = useState<Set<string>>(new Set());
+  const [era, setEra] = useState<EraId | "">("");
+  const [secretOnly, setSecretOnly] = useState(false);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export function CardDbSearch({
     setErr("");
     const t = setTimeout(async () => {
       try {
-        const r = await searchCards(text, lang);
+        const r = await searchCards(text, lang, 250);
         if (n === seq.current) setList(r);
       } catch (e) {
         if (n === seq.current) setErr((e as Error).message);
@@ -59,7 +61,11 @@ export function CardDbSearch({
     } catch {}
   };
 
-  const shown = (list || []).filter((c) => !broken.has(c.id));
+  const found = (list || []).filter((c) => !broken.has(c.id));
+  const eraCount = new Map<string, number>();
+  for (const c of found) eraCount.set(c.era, (eraCount.get(c.era) || 0) + 1);
+  const shown = found.filter((c) => (!era || c.era === era) && (!secretOnly || c.secret));
+  const eraName = (id: EraId) => ERAS.find((e) => e.id === id)?.name.replace(/\s*\(.*\)/, "") || "";
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -88,6 +94,27 @@ export function CardDbSearch({
           ))}
         </select>
       </div>
+      {found.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <button type="button" className={`rounded-full border px-2.5 py-1 ${!era ? "border-gold bg-gold/15 text-gold" : "border-line"}`} onClick={() => setEra("")}>
+            ทุกยุค <span className="num text-muted">{found.length}</span>
+          </button>
+          {ERAS.filter((e) => eraCount.get(e.id)).map((e) => (
+            <button
+              key={e.id}
+              type="button"
+              className={`rounded-full border px-2.5 py-1 ${era === e.id ? "border-gold bg-gold/15 text-gold" : "border-line"}`}
+              onClick={() => setEra(era === e.id ? "" : e.id)}
+            >
+              {e.name} <span className="num text-muted">{eraCount.get(e.id)}</span>
+            </button>
+          ))}
+          <label className="ml-1 flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
+            <input type="checkbox" checked={secretOnly} onChange={(e) => setSecretOnly(e.target.checked)} />
+            เฉพาะใบหายาก (SR/SAR/AR/UR เลขเกินชุด)
+          </label>
+        </div>
+      )}
       {err && <p className="text-sm text-hit">{err}</p>}
       {busy && <p className="text-sm text-gold">{busy}</p>}
 
@@ -131,7 +158,7 @@ export function CardDbSearch({
       {loading && list === null ? (
         <p className="text-sm text-muted">กำลังค้นหา...</p>
       ) : !shown.length ? (
-        <p className="text-sm text-muted">{loading ? "กำลังค้นหา..." : q.trim() ? "ไม่พบการ์ด ลองชื่อภาษาอื่น เปลี่ยนภาษาการ์ด หรือพิมพ์รหัสชุด+เลข เช่น SV2a 25" : ""}</p>
+        <p className="text-sm text-muted">{loading ? "กำลังค้นหา..." : found.length ? "ไม่มีการ์ดตรงกับตัวกรอง ลองเลือก “ทุกยุค” หรือเอาติ๊กใบหายากออก" : q.trim() ? "ไม่พบการ์ด ลองชื่อภาษาอื่น เปลี่ยนภาษาการ์ด หรือพิมพ์รหัสชุด+เลข เช่น SV2a 25" : ""}</p>
       ) : (
         <div className="grid max-h-[50vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-5">
           {shown.map((c) => (
@@ -157,7 +184,9 @@ export function CardDbSearch({
                 <div className="truncate text-[11px] font-medium">{c.name}</div>
                 <div className="num truncate text-[10px] text-muted">
                   {c.setId} {c.localId}
+                  {c.secret && <span className="ml-1 rounded bg-gold/20 px-1 text-gold">หายาก</span>}
                 </div>
+                <div className="truncate text-[9px] text-muted">{eraName(c.era)}</div>
               </div>
             </button>
           ))}

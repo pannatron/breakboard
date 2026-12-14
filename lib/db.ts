@@ -14,10 +14,14 @@ type Driver = {
 const g = globalThis as unknown as { __bbDb?: Promise<Driver>; __bbSchema?: string };
 
 function splitSql(sql: string): string[] {
+  // Drop comment lines first: a statement that follows a comment must still run.
   return sql
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n")
     .split(/;\s*(?:\n|$)/)
     .map((s) => s.trim())
-    .filter((s) => s && !s.startsWith("--"));
+    .filter(Boolean);
 }
 
 async function init(): Promise<Driver> {
