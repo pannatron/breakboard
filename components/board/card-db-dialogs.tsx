@@ -91,12 +91,15 @@ export function AutoPhotos({ prizes, onClose, onDone }: { prizes: { id: number; 
     // Older Japanese cards and promos are often missing from the Japanese database: look for the English printing.
     if (l !== "en" && year && !usable.some((o) => inEra(o) && o.source !== "official")) {
       const en = (await searchCards(query, "en", 8, { year }).catch(() => [] as DbCard[])).filter((o) => o.thumb && inEra(o));
-      usable = [...en, ...usable];
+      // Japanese cards first (official site), then the English printing, then the rest.
+      const offi = usable.filter((o) => o.source === "official");
+      usable = [...offi, ...en, ...usable.filter((o) => o.source !== "official")];
     }
     // Only tick it when the era and the card number both match; otherwise the shop decides.
     const top = usable[0];
     const match = !!top && (!year || inEra(top)) && (!num || sameCardNumber(top, num));
-    const sure = match && top.lang === l; // another language's printing: the shop confirms it
+    // Another language's printing, or a card from the official site (no number to check): the shop confirms it.
+    const sure = match && top.lang === l && top.source !== "official";
     const fromOfficial = top?.source === "official";
     const status = !usable.length
       ? "ไม่พบในฐานข้อมูล ใช้ ✂️ ตัดรูปจากรูปถ่ายรวม แทน"
