@@ -148,3 +148,25 @@ export function BalanceBadge({ owed, size = "md" }: { owed: number; size?: "sm" 
     );
   return <span className={`${box} border border-line bg-panel2 text-sm font-semibold text-white`}>เคลียร์แล้ว ✓</span>;
 }
+
+
+/**
+ * Ask for a corrected player name and save it. When the corrected name is another existing
+ * customer (the typo created a second one), offer to merge the two. Returns null if cancelled.
+ */
+export async function renamePlayerFlow(id: number, current: string): Promise<{ id: number; name: string; merged: boolean } | null> {
+  const next = prompt("แก้ชื่อลูกค้าเป็น", current);
+  if (next === null || !next.trim() || next.trim() === current) return null;
+  try {
+    const r = await api<{ id: number; name: string; merged: boolean; conflict?: { id: number; name: string } }>(`/api/players/${id}`, {
+      method: "PATCH",
+      json: { name: next.trim() },
+    });
+    if (!r.conflict) return r;
+    if (!confirm(`มีลูกค้าชื่อ "${r.conflict.name}" อยู่แล้ว\nรวม "${current}" เข้าเป็นคนเดียวกับ "${r.conflict.name}" ไหม?\n(ยอดจุ่ม เลขที่ได้ และการชำระของ "${current}" จะย้ายไปรวมกัน และคิดโปรจากจำนวนซองรวมใหม่)`)) return null;
+    return await api(`/api/players/${id}`, { method: "PATCH", json: { name: next.trim(), merge: true } });
+  } catch (e) {
+    alert((e as Error).message);
+    return null;
+  }
+}

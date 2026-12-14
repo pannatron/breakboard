@@ -6,6 +6,7 @@ import { api } from "@/components/ui";
 import type { BoardData } from "./types";
 
 type Draft = { name: string; number: string };
+type Line = { row: string; env: string; number: string };
 type View = "all" | "open" | "done";
 
 export function EntryGrid({
@@ -33,11 +34,15 @@ export function EntryGrid({
   const [missDefault, setMissDefault] = useState<Resolution>("keep");
   const [lastName, setLastName] = useState("");
   const [focusSlot, setFocusSlot] = useState<number | null>(null);
-  const [quick, setQuick] = useState({ name: "", row: "", env: "", number: "" });
+  const [quick, setQuick] = useState({ name: "" });
   const [quickMsg, setQuickMsg] = useState<{ text: string; bad: boolean } | null>(null);
   const [buyQty, setBuyQty] = useState("");
   const [fill, setFill] = useState<Record<number, { row: string; env: string; number: string }>>({});
-  const qEnv = useRef<HTMLInputElement | null>(null);
+  const envRefs = useRef<(HTMLInputElement | null)[]>([]);
+  // Quick entry: one line per SP so a 3 SP customer is keyed in one go (and priced as one round).
+  const [lines, setLines] = useState<Line[]>([{ row: "", env: "", number: "" }]);
+  // Which end of a row "ซองที่" counts from: depends on which side of the board the staff stands.
+  const [dir, setDir] = useState<"l" | "r">("l");
   const qName = useRef<HTMLInputElement | null>(null);
   const nameRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const numRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -46,6 +51,7 @@ export function EntryGrid({
     try {
       const v = localStorage.getItem("bb.missDefault");
       if (v === "buyback" || v === "keep") setMissDefault(v);
+      if (localStorage.getItem("bb.dir") === "r") setDir("r");
     } catch {}
   }, []);
 
@@ -172,6 +178,135 @@ export function EntryGrid({
     }
   };
 
+
+  /** Turn "row + envelope" as typed (counted from the chosen side) into a board slot. */
+  const toSlot = (rowS: string, envS: string): { slot?: number; err?: string } => {
+    const env = Number(envS);
+    const row = rowS ? Number(rowS) : null;
+    if (!env) return { err: "ใส่ซองที่" };
+    if (row) {
+      if (row > maxRowCount) return { err: `กระดานมี ${maxRowCount} แถว` };
+      const rowLen = Math.min(per, total - (row - 1) * per);
+      if (env > rowLen) return { err: `แถว ${row} มี ${rowLen} ซอง` };
+      return { slot: (row - 1) * per + (dir === "r" ? rowLen - env + 1 : env) };
+    }
+    if (env > total) return { err: `กระดานมี ${total} ซอง` };
+    return { slot: dir === "r" ? total - env + 1 : env };
+  };
+  const placeText = (rowS: string, envS: string) => `${rowS ? `แถว ${rowS} ` : ""}ซอง ${envS}${dir === "r" ? " (นับจากขวา)" : ""}`;
+
+  const setLineCount = (n: number) =>
+    setLines((ls) => {
+      const lastRow = ls[ls.length - 1]?.row || "";
+      return Array.from({ length: Math.max(1, n) }, (_, i) => ls[i] || { row: lastRow, env: "", number: "" });
+    });
+
+  // Enter moves to the next box (row boxes are skipped: they carry over); on the last box it saves.
+  const navKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const box = e.currentTarget.closest(".quick-box");
+    const all = box ? [...box.querySelectorAll<HTMLInputElement>('input[data-nav="1"]')] : [];
+    const i = all.indexOf(e.currentTarget);
+    if (i >= 0 && i < all.length - 1 && !(e.currentTarget === qName.current && !quick.name.trim())) all[i + 1].focus();
+    else if (i === all.length - 1) quickSave();
+  };
+
+  const lineHint = (() => {
+    for (let i = 0; i < lines.length; i++) {
+      const v = Number(lines[i].number);
+      if (!v) continue;
+      const tag = lines.length > 1 ? `บรรทัด ${i + 1}: ` : "";
+      const err = numberError(v);
+      if (err) return <span className="text-hit">{tag + err}</span>;
+    }
+    const hits = lines.filter((l) => l.number && prizeByNumber.has(Number(l.number)));
+    if (!hits.length) return null;
+    return (
+      <span>
+        <b className="text-hit">โดนรางวัล!</b>{" "}
+        {hits.map((l) => (
+          <span key={l.number} className="mr-2">
+            {prizeByNumber.get(Number(l.number))!.name} <span className="num text-gold">{fmt(prizeByNumber.get(Number(l.number))!.value)}</span>
+          </span>
+        ))}
+      </span>
+    );
+  })();
+
+  const quickSave = async () => {
+    const name = quick.name.trim();
+    const bad = (text: string) => setQuickMsg({ text, bad: true });
+    if (!name) {
+      bad("ใส่ชื่อผู้เล่นก่อน");
+      return qName.current?.focus();
+    }
+    const items: { slot: number; number: number; hit: boolean; place: string; refill: boolean }[] = [];
+    const seenS = new Set<number>(), seenN = new Set<number>();
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const tag = lines.length > 1 ? `บรรทัด ${i + 1}: ` : "";
+      if (!l.env || !l.number) {
+        envRefs.current[i]?.focus();
+        return bad(`${tag}กรอกซองที่ และเลขที่ได้${lines.length > 1 ? " (หรือกด ✕ เอาบรรทัดออก)" : ""}`);
+      }
+      const { slot, err } = toSlot(l.row, l.env);
+      if (err || !slot) return bad(tag + err);
+      const number = Number(l.number);
+      const nErr = numberError(number);
+      if (nErr) return bad(tag + nErr);
+      if (!repeat) {
+        if (bySlot.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`);
+        if (seenS.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} ซ้ำกับบรรทัดอื่น`);
+        if (seenN.has(number)) return bad(`${tag}เลข ${number} ซ้ำกับบรรทัดอื่น`);
+      }
+      const refill = bySlot.has(slot) || usedNumbers.has(number) || seenS.has(slot) || seenN.has(number);
+      seenS.add(slot);
+      seenN.add(number);
+      items.push({ slot, number, hit: prizeByNumber.has(number), place: placeText(l.row, l.env), refill });
+    }
+    setSaving(-2);
+    try {
+      let latest: BoardData | null = null;
+      // Envelopes this player already paid for ("ซื้อไว้ก่อน") get their numbers first.
+      const waiting = pendingByName.get(name) || [];
+      const fillN = Math.min(waiting.length, items.length);
+      for (let i = 0; i < fillN; i++) {
+        const it = items[i];
+        latest = (await api<{ board: BoardData }>(`/api/draws/${waiting[i].id}`, { method: "PATCH", json: { slotNo: it.slot, number: it.number, resolution: it.hit ? "keep" : missDefault } })).board;
+      }
+      const rest = items.slice(fillN);
+      if (rest.length) {
+        latest = (
+          await api<{ board: BoardData }>(`/api/boards/${board.id}/turns`, {
+            method: "POST",
+            json: { player: { name }, draws: rest.map((it) => ({ slotNo: it.slot, number: it.number, resolution: it.hit ? "keep" : missDefault })) },
+          })
+        ).board;
+      }
+      if (latest) onSaved(latest);
+      setLastName(name);
+      const hits = items.filter((x) => x.hit).map((x) => `🎉 ${prizeByNumber.get(x.number)!.name}`);
+      const left = waiting.length - fillN;
+      setQuickMsg({
+        text:
+          `บันทึกแล้ว: ${name} ${items.length > 1 ? `${items.length} SP ` : ""}→ ${items.map((x) => `${x.place} เลข ${x.number}`).join(" · ")}` +
+          (fillN ? ` · คีย์ให้จุ่มที่ซื้อไว้ ${fillN} ซอง${left ? ` (ยังรออีก ${left})` : ""}` : "") +
+          (hits.length ? ` ${hits.join(" ")}` : "") +
+          (repeat && items.some((x) => x.refill) ? " · เติมซ้ำ (ซองหรือเลขนี้เคยออกแล้ว)" : ""),
+        bad: false,
+      });
+      const keepRow = lines[0].row;
+      setLines([{ row: keepRow, env: "", number: "" }]);
+      setTimeout(() => envRefs.current[0]?.focus(), 30);
+    } catch (e) {
+      bad((e as Error).message);
+      reload();
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const buy = async () => {
     const name = quick.name.trim();
     const n = Number(buyQty);
@@ -180,7 +315,7 @@ export function EntryGrid({
       return qName.current?.focus();
     }
     if (!n) return setQuickMsg({ text: "ใส่จำนวนจุ่มที่ซื้อ", bad: true });
-    if (n > total - soldCount) return setQuickMsg({ text: `กระดานเหลือแค่ ${total - soldCount} ซอง`, bad: true });
+    if (!repeat && n > total - soldCount) return setQuickMsg({ text: `กระดานเหลือแค่ ${total - soldCount} ซอง`, bad: true });
     setSaving(-1);
     try {
       const res = await api<{ board: BoardData }>(`/api/boards/${board.id}/turns`, {
@@ -200,14 +335,13 @@ export function EntryGrid({
 
   const fillRow = async (d: Draw) => {
     const f = fill[d.id] || { row: "", env: "", number: "" };
-    const env = Number(f.env), number = Number(f.number);
-    const row = f.row ? Number(f.row) : null;
-    if (!env || !number) return setErrors((x) => ({ ...x, [-d.id]: "ใส่ซองกับเลข" }));
-    const slot = row ? (row - 1) * per + env : env;
-    const err =
-      slot > total || (row && (row > maxRowCount || env > per))
-        ? `กระดานมี ${maxRowCount} แถว แถวละ ${per} ซอง`
-        : !repeat && bySlot.has(slot)
+    const number = Number(f.number);
+    if (!f.env || !number) return setErrors((x) => ({ ...x, [-d.id]: "ใส่ซองกับเลข" }));
+    const at = toSlot(f.row, f.env);
+    const slot = at.slot || 0;
+    const err = at.err
+      ? at.err
+      : !repeat && bySlot.has(slot)
           ? `${fromSlotText(slot, per)} เปิดไปแล้ว`
           : numberError(number);
     if (err) return setErrors((x) => ({ ...x, [-d.id]: err }));
@@ -300,69 +434,128 @@ export function EntryGrid({
 
 
       {isOpen && (
-        <div className="mb-4 rounded-xl border border-gold/50 bg-gold/5 p-3">
+        <div className="quick-box mb-4 rounded-xl border border-gold/50 bg-gold/5 p-3">
           <div className="mb-2 text-sm font-semibold text-gold">คีย์ด่วน</div>
+          <div className="mb-2 flex flex-wrap items-end gap-3">
+            <label className="block min-w-[12rem] flex-1">
+              <span className="label">ชื่อผู้เล่น</span>
+              <input
+                ref={qName}
+                list="bb-players"
+                data-nav="1"
+                className="field"
+                placeholder="เช่น พี่ต้นไม้"
+                value={quick.name}
+                onKeyDown={navKey}
+                onChange={(e) => {
+                  setQuickMsg(null);
+                  setQuick({ ...quick, name: e.target.value });
+                }}
+              />
+            </label>
+            <div>
+              <span className="label">นับซองจาก</span>
+              <div className="flex overflow-hidden rounded-lg border border-line">
+                {(
+                  [
+                    ["l", "← ซ้าย"],
+                    ["r", "ขวา →"],
+                  ] as const
+                ).map(([k, t]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`px-3 py-2 text-sm font-semibold ${dir === k ? "bg-gold text-ink" : "text-muted"}`}
+                    onClick={() => {
+                      setDir(k);
+                      try {
+                        localStorage.setItem("bb.dir", k);
+                      } catch {}
+                    }}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <span className="label">ซื้อกี่ SP (คีย์ลงทีเดียว)</span>
+              <div className="flex gap-1">
+                {[1, 3, 5, 10].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`rounded-lg border px-3 py-2 text-sm font-semibold ${lines.length === k ? "border-gold bg-gold text-ink" : "border-line"}`}
+                    onClick={() => setLineCount(k)}
+                  >
+                    {k}
+                  </button>
+                ))}
+                <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm" onClick={() => setLineCount(lines.length + 1)}>
+                  +1
+                </button>
+              </div>
+            </div>
+          </div>
           <form
-            className="grid grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))_auto] items-end gap-2"
-            onSubmit={async (e) => {
+            className="space-y-2"
+            onSubmit={(e) => {
               e.preventDefault();
-              const name = quick.name.trim();
-              if (!name) return qName.current?.focus();
-              const env = Number(quick.env), number = Number(quick.number);
-              if (!env || !number) return setQuickMsg({ text: "กรอกซองที่ และเลขที่ได้", bad: true });
-              // Row may be left empty: then "ซองที่" counts across the whole board (handy for one-row boards).
-              const row = quick.row ? Number(quick.row) : null;
-              if (row && (row > Math.ceil(total / per) || env > per)) return setQuickMsg({ text: `มี ${Math.ceil(total / per)} แถว แถวละ ${per} ซอง`, bad: true });
-              const slot = row ? (row - 1) * per + env : env;
-              if (slot > total) return setQuickMsg({ text: `กระดานมี ${total} ซอง`, bad: true });
-              if (!repeat && bySlot.has(slot)) return setQuickMsg({ text: `${maxRowCount > 1 ? `แถว ${fromSlot(slot, per).row} ` : ""}ซอง ${maxRowCount > 1 ? fromSlot(slot, per).env : slot} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`, bad: true });
-              await save(slot, { name, number: String(number) });
-              setQuick((q) => ({ ...q, env: "", number: "" }));
-              setTimeout(() => qEnv.current?.focus(), 30);
+              quickSave();
             }}
           >
-            {(
-              [
-                ["name", "ชื่อผู้เล่น", "เช่น พี่ต้นไม้"],
-                ["row", maxRowCount > 1 ? "แถว (เว้นได้)" : "แถว (ไม่ต้องใส่)", maxRowCount > 1 ? "1" : "-"],
-                ["env", "ซองที่", "5"],
-                ["number", "ได้เลข", "91"],
-              ] as const
-            ).map(([k, label, ph]) => (
-              <label key={k} className="block">
-                <span className="label">{label}</span>
-                <input
-                  ref={k === "env" ? qEnv : k === "name" ? qName : undefined}
-                  list={k === "name" ? "bb-players" : undefined}
-                  inputMode={k === "name" ? undefined : "numeric"}
-                  className={`field ${k === "name" ? "" : "num text-center"} ${
-                    k === "number" && quick.number && prizeByNumber.has(Number(quick.number)) ? "border-gold text-gold" : ""
-                  }`}
-                  placeholder={ph}
-                  value={quick[k]}
-                  onChange={(e) => {
-                    setQuickMsg(null);
-                    setQuick({ ...quick, [k]: k === "name" ? e.target.value : e.target.value.replace(/\D/g, "") });
-                  }}
-                />
-              </label>
+            {lines.map((l, i) => (
+              <div key={i} className="grid grid-cols-[2.2rem_repeat(3,minmax(0,1fr))_2rem] items-end gap-2">
+                <span className="num pb-2 text-center text-sm font-bold text-gold">{i + 1}</span>
+                {(
+                  [
+                    ["row", maxRowCount > 1 ? "แถว (เว้นได้)" : "แถว (ไม่ต้องใส่)", maxRowCount > 1 ? "1" : "-"],
+                    ["env", dir === "r" ? "ซองที่ (นับจากขวา)" : "ซองที่", "5"],
+                    ["number", "ได้เลข", "91"],
+                  ] as const
+                ).map(([k, label, ph]) => (
+                  <label key={k} className="block">
+                    {i === 0 && <span className="label">{label}</span>}
+                    <input
+                      ref={k === "env" ? (el) => void (envRefs.current[i] = el) : undefined}
+                      data-nav={k === "row" ? undefined : "1"}
+                      inputMode="numeric"
+                      className={`field num text-center ${k === "number" && l.number && prizeByNumber.has(Number(l.number)) ? "border-gold text-gold" : ""}`}
+                      placeholder={ph}
+                      value={l[k]}
+                      onKeyDown={navKey}
+                      onChange={(e) => {
+                        setQuickMsg(null);
+                        const v = e.target.value.replace(/\D/g, "");
+                        setLines((ls) => ls.map((x, j) => (j === i ? { ...x, [k]: v } : k === "row" && j > i && x.row === l.row ? { ...x, row: v } : x)));
+                      }}
+                    />
+                  </label>
+                ))}
+                {lines.length > 1 ? (
+                  <button type="button" className="pb-2 text-muted hover:text-hit" title="เอาบรรทัดนี้ออก" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+                    ✕
+                  </button>
+                ) : (
+                  <span />
+                )}
+              </div>
             ))}
-            <button className="btn-gold h-[38px]" disabled={saving !== null}>
-              บันทึก ↵
-            </button>
+            <div className="flex justify-end">
+              <button className="btn-gold" disabled={saving !== null}>
+                {lines.length > 1 ? `บันทึกทั้ง ${lines.length} SP ↵` : "บันทึก ↵"}
+              </button>
+            </div>
           </form>
           <div className="mt-2 min-h-5 text-xs">
             {quickMsg ? (
               <span key={quickMsg.text} className={quickMsg.bad ? "text-hit" : quickMsg.text.includes("🎉") ? "hit-pop inline-block bg-gold px-2 py-1 font-bold text-ink" : "text-good"}>{quickMsg.text}</span>
-            ) : quick.number && numberError(Number(quick.number)) ? (
-              <span className="text-hit">{numberError(Number(quick.number))}</span>
-            ) : quick.number && prizeByNumber.has(Number(quick.number)) ? (
-              <span>
-                <b className="text-hit">โดนรางวัล!</b> {prizeByNumber.get(Number(quick.number))!.name}{" "}
-                <span className="num text-gold">{fmt(prizeByNumber.get(Number(quick.number))!.value)}</span>
-              </span>
+            ) : lineHint ? (
+              lineHint
             ) : (
-              <span className="text-muted">กด Enter เพื่อบันทึก · ชื่อกับแถวจะค้างไว้ให้ คนเดิมจุ่มต่อพิมพ์แค่ ซอง + เลข · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})</span>
+              <span className="text-muted">
+                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
+              </span>
             )}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gold/30 pt-3">
@@ -412,7 +605,8 @@ export function EntryGrid({
                   className="rounded-full border border-gold/60 bg-gold/15 px-2.5 py-1 font-semibold text-gold"
                   onClick={() => {
                     setQuick((q) => ({ ...q, name: n }));
-                    setTimeout(() => qEnv.current?.focus(), 30);
+                    setLineCount(Math.min(list.length, 10));
+                    setTimeout(() => envRefs.current[0]?.focus(), 30);
                   }}
                 >
                   {n} · {list.length} ซอง

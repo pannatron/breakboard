@@ -2,7 +2,7 @@
 // Credit settlement per player on this board: play first, pay later.
 import { useState } from "react";
 import { fmt, slotLabel } from "@/lib/calc";
-import { api, BalanceBadge, thaiDate } from "@/components/ui";
+import { api, BalanceBadge, renamePlayerFlow, thaiDate } from "@/components/ui";
 import type { BoardData, LedgerPlayer } from "./types";
 
 const owedText = (owed: number) =>
@@ -99,6 +99,18 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
               </button>
               {isOpen && (
                 <div className="space-y-3 border-t border-line px-3 py-3 text-xs">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-line px-2.5 py-1 font-semibold hover:border-gold hover:text-gold"
+                    onClick={async () => {
+                      const r = await renamePlayerFlow(p.id, p.name);
+                      if (!r) return;
+                      if (r.merged) setOpen(r.id);
+                      await reload();
+                    }}
+                  >
+                    ✎ แก้ชื่อลูกค้า
+                  </button>
                   <div>
                     <div className="mb-1 text-muted">เลขที่สุ่มได้</div>
                     <div className="flex flex-wrap gap-1">

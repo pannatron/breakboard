@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { baht } from "@/lib/calc";
-import { api, BalanceBadge, Empty, thaiDate } from "@/components/ui";
+import { api, BalanceBadge, Empty, renamePlayerFlow, thaiDate } from "@/components/ui";
 
 type P = { id: number; name: string; contact: string | null; spent: number; sp: number; turns: number; boards: number; net: number; owed: number; last_at: string | null };
 
@@ -10,10 +10,11 @@ export default function PlayersPage() {
   const [rows, setRows] = useState<P[] | null>(null);
   const [q, setQ] = useState("");
   const [onlyOwed, setOnlyOwed] = useState(false);
+  const [rev, setRev] = useState(0);
   useEffect(() => {
     const t = setTimeout(() => api<P[]>(`/api/players${q ? `?q=${encodeURIComponent(q)}` : ""}`).then(setRows), 200);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, rev]);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -48,6 +49,15 @@ export default function PlayersPage() {
                     <Link href={`/players/${p.id}`} className="font-medium hover:text-gold">
                       {p.name}
                     </Link>
+                    <button
+                      className="ml-2 text-xs text-muted hover:text-gold"
+                      title="แก้ชื่อ"
+                      onClick={async () => {
+                        if (await renamePlayerFlow(p.id, p.name)) setRev((x) => x + 1);
+                      }}
+                    >
+                      ✎
+                    </button>
                   </td>
                   <td className="num">{p.boards}</td>
                   <td className="num">{p.sp}</td>

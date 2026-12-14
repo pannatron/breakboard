@@ -287,6 +287,36 @@ export type TurnInput = {
   lastOne?: { resolution: Resolution; sellbackPct?: number | null } | null;
 };
 
+/**
+ * Fix a player's name. If the new name already belongs to another player (the typo made a
+ * second customer), pass merge=true to move everything onto that player and drop the typo one.
+ */
+export async function renamePlayer(id: number, rawName: string, opts: { merge?: boolean } = {}) {
+  const name = (rawName || "").trim().replace(/\s+/g, " ");
+  if (!name) throw new AppError("ใส่ชื่อใหม่");
+  const player = await q1<{ id: number; name: string }>(`SELECT id, name FROM players WHERE id=$1`, [id]);
+  if (!player) throw new AppError("ไม่พบผู้เล่น", 404);
+  if (player.name === name) return { id, name, merged: false };
+  const other = await q1<{ id: number; name: string }>(`SELECT id, name FROM players WHERE lower(name)=lower($1) AND id<>$2`, [name, id]);
+  if (!other) {
+    await q(`UPDATE players SET name=$1 WHERE id=$2`, [name, id]);
+    await audit("player.rename", `แก้ชื่อ ${player.name} → ${name}`, { playerId: id, detail: { from: player.name, to: name } });
+    return { id, name, merged: false };
+  }
+  if (!opts.merge) return { conflict: { id: other.id, name: other.name } };
+  const boards = await q<{ board_id: number }>(`SELECT DISTINCT board_id FROM turns WHERE player_id=$1`, [id]);
+  await q(`UPDATE turns SET player_id=$1 WHERE player_id=$2`, [other.id, id]);
+  await q(`UPDATE draws SET player_id=$1 WHERE player_id=$2`, [other.id, id]);
+  await q(`UPDATE payments SET player_id=$1 WHERE player_id=$2`, [other.id, id]);
+  await q(`UPDATE audit_logs SET player_id=$1 WHERE player_id=$2`, [other.id, id]);
+  await q(`UPDATE players SET contact=COALESCE(players.contact, p.contact), note=COALESCE(players.note, p.note) FROM players p WHERE players.id=$1 AND p.id=$2`, [other.id, id]);
+  await q(`DELETE FROM players WHERE id=$1`, [id]);
+  // Their rounds on a shared board now count together for the SP deals.
+  for (const b of boards) await recomputeCharges(b.board_id, other.id);
+  await audit("player.merge", `รวมชื่อ ${player.name} เข้ากับ ${other.name}`, { playerId: other.id, detail: { from: player.name, fromId: id } });
+  return { id: other.id, name: other.name, merged: true };
+}
+
 export async function createTurn(input: TurnInput) {
   const { board, prizes, draws } = await loadBoard(input.boardId);
   if (board.status !== "open") throw new AppError("กระดานนี้ปิดแล้ว");

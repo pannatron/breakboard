@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import { PlayerReport } from "@/components/player-report";
-import { api, ErrorBox, MonthPicker } from "@/components/ui";
+import { api, ErrorBox, MonthPicker, renamePlayerFlow } from "@/components/ui";
+import { useRouter } from "next/navigation";
 
 const monthLabel = (m: string) =>
   m === "all" ? "ทั้งหมด" : new Date(`${m}-15T00:00:00Z`).toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -14,11 +15,13 @@ export default function PlayerPage({ params }: { params: Promise<{ id: string }>
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [share, setShare] = useState<string | null>(null);
+  const router = useRouter();
+  const [rev, setRev] = useState(0);
 
   useEffect(() => {
     setShare(null);
     api(`/api/players/${id}?month=${month}`).then(setData).catch((e) => setError(e.message));
-  }, [id, month]);
+  }, [id, month, rev]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -28,6 +31,19 @@ export default function PlayerPage({ params }: { params: Promise<{ id: string }>
         </Link>
         <div className="flex flex-wrap gap-2">
           <MonthPicker value={month} onChange={setMonth} allowAll />
+          {data && (
+            <button
+              className="btn-ghost"
+              onClick={async () => {
+                const r = await renamePlayerFlow(Number(id), data.player.name);
+                if (!r) return;
+                if (r.merged) router.replace(`/players/${r.id}`);
+                else setRev((x) => x + 1);
+              }}
+            >
+              ✎ แก้ชื่อ
+            </button>
+          )}
           <button
             className="btn-ghost"
             onClick={async () => {
