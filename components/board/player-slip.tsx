@@ -23,7 +23,7 @@ const PAD = 64;
 const DISPLAY = '"Kanit", "IBM Plex Sans Thai", sans-serif';
 const BODY = '"IBM Plex Sans Thai", "Kanit", sans-serif';
 
-type SlipInput = {
+export type SlipInput = {
   boardName: string;
   pricePerSp: number;
   buyback: number;

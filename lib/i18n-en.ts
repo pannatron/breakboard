@@ -2,6 +2,9 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "คัดลอกลิงก์ลูกค้า": "Copy customer link",
+  "🖼 บันทึกเป็นรูป": "🖼 Save as image",
+  "กด \"คัดลอกลิงก์ลูกค้า\" แล้ววางส่งใน LINE ลูกค้าเปิดดูยอดของตัวเองได้โดยไม่ต้องล็อกอิน และกดบันทึกเป็นรูปเองได้ทีละกระดาน": "Press \"Copy customer link\" and paste it in LINE. Customers see their own totals without logging in and can save each board as an image",
   "🖼 รูปสรุปทั้งกระดาน": "🖼 Whole-board summary image",
   "รูปสรุปทั้งกระดาน": "Whole-board summary image",
   "🖼 รูปสรุป": "🖼 Summary image",

@@ -1,6 +1,7 @@
 // Plain (server-compatible) component: used by the admin player page and the public share page.
 import { baht, fmt, resolutionLabel, slotLabel } from "@/lib/calc";
 import { BalanceBadge } from "./ui";
+import { SlipButton, type SlipInput } from "./board/player-slip";
 
 type Summary = {
   player: { id: number; name: string; contact?: string | null };
@@ -28,7 +29,8 @@ type Summary = {
 const d = (s: string) =>
   new Date(s).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 
-export function PlayerReport({ data, periodLabel }: { data: Summary; periodLabel: string }) {
+/** slips: per board, the data for a "save as picture" button (shown on the player's own link page). */
+export function PlayerReport({ data, periodLabel, slips }: { data: Summary; periodLabel: string; slips?: Record<number, SlipInput> }) {
   const t = data.totals;
   const hits = data.draws.filter((x) => x.prize_id != null);
   return (
@@ -82,6 +84,11 @@ export function PlayerReport({ data, periodLabel }: { data: Summary; periodLabel
                   <td>
                     {b.board_name}
                     {b.hits > 0 && <span className="ml-1 text-xs text-hit">🎉 {b.hits} รางวัล</span>}
+                    {slips?.[b.board_id] && (
+                      <div className="mt-1">
+                        <SlipButton input={slips[b.board_id]} className="btn-gold px-2.5 py-1 text-xs" label="🖼 บันทึกเป็นรูป" />
+                      </div>
+                    )}
                   </td>
                   <td className="num">{b.sp}</td>
                   <td className="num">{fmt(b.spent)}</td>

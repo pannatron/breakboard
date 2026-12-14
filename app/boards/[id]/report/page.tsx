@@ -4,8 +4,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { baht, fmt, pct, perRow, resolutionLabel } from "@/lib/calc";
 import { api, Badge, BalanceBadge, ErrorBox, Stat, thaiDate } from "@/components/ui";
-import { summaryText } from "@/components/board/ledger-panel";
-import { BoardSummaryButton, SlipButton } from "@/components/board/player-slip";
+import { BoardSummaryButton } from "@/components/board/player-slip";
 import type { BoardData } from "@/components/board/types";
 
 export default function BoardReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -54,16 +53,6 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
   const collected = ledger.players.reduce((s, p) => s + Math.max(0, p.paid), 0);
   const remainingPrizes = stats.remainingPrizes;
 
-  const shopText = [
-    `สรุปกระดาน · ${board.name}`,
-    `ขาย ${stats.soldSp}/${board.total_sp} SP · ยอดขาย ${fmt(stats.revenue)} (ส่วนลดโปร ${fmt(stats.discounts)})`,
-    `ร้านคืนเงิน ${fmt(stats.payouts)} · การ์ดรางวัลออกไป ${fmt(stats.goodsOut)}`,
-    `กำไร ${fmt(stats.pnl)} บาท`,
-    `ลูกค้าค้างจ่าย ${fmt(toCollect.reduce((s, p) => s + p.owed, 0))} (${toCollect.length} คน)${toPay.length ? ` · ร้านต้องจ่ายคืน ${fmt(-toPay.reduce((s, p) => s + p.owed, 0))} (${toPay.length} คน)` : ""}`,
-    "",
-    "รางวัลที่ออก:",
-    ...hits.map(({ d, prize }) => `${d.kind === "last_one" ? "LAST ONE" : `No.${prize.number}`} ${prize.name} → ${nameByTurn.get(d.turn_id)} (${resolutionLabel(true, d.resolution)})`),
-  ].join("\n");
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -90,12 +79,6 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
               })),
             }}
           />
-          <button className="btn-ghost" onClick={() => copy("shop", shopText)}>
-            {copied === "shop" ? "คัดลอกแล้ว ✓" : "คัดลอกสรุปร้าน"}
-          </button>
-          <button className="btn-ghost" onClick={() => window.print()}>
-            พิมพ์ / PDF
-          </button>
         </div>
       </div>
 
@@ -122,7 +105,7 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
 
       <section className="card overflow-x-auto p-4">
         <h2 className="mb-1 font-semibold">ยอดรายคน</h2>
-        <p className="mb-3 text-xs text-muted">กด "รูปสรุป" เพื่อได้รูปยอดของแต่ละคนไว้ส่งใน LINE หรือส่ง "ลิงก์ส่วนตัว" ให้เปิดดูได้โดยไม่ต้องล็อกอิน เห็นเฉพาะข้อมูลของตัวเอง</p>
+        <p className="mb-3 text-xs text-muted">กด "คัดลอกลิงก์ลูกค้า" แล้ววางส่งใน LINE ลูกค้าเปิดดูยอดของตัวเองได้โดยไม่ต้องล็อกอิน และกดบันทึกเป็นรูปเองได้ทีละกระดาน</p>
         <table className="data stack">
           <thead>
             <tr>
@@ -154,24 +137,16 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
                 </td>
                 <td className="no-print">
                   <div className="flex flex-wrap justify-end gap-1">
-                    <SlipButton
-                      className="btn-gold px-2 py-1 text-xs"
-                      label="🖼 รูปสรุป"
-                      input={{ boardName: board.name, pricePerSp: board.price_per_sp, buyback: board.buyback_amount, perRow: per, player: p }}
-                    />
-                    <button className="btn-ghost px-2 py-1 text-xs" onClick={() => copy(`s${p.id}`, summaryText(board.name, p, per, board.buyback_amount))}>
-                      {copied === `s${p.id}` ? "✓" : "คัดลอกสรุป"}
-                    </button>
                     <button
                       className="btn-gold px-2 py-1 text-xs"
                       disabled={!links[p.id]}
-                      onClick={() => copy(`l${p.id}`, `${summaryText(board.name, p, per, board.buyback_amount)}\n\nดูรายละเอียด: ${links[p.id]}`)}
+                      onClick={() => copy(`l${p.id}`, `สรุปยอด ${board.name} ของ ${p.name}\nดูยอดและบันทึกรูปได้ที่: ${links[p.id]}`)}
                     >
-                      {copied === `l${p.id}` ? "คัดลอกแล้ว ✓" : "คัดลอกสรุป + ลิงก์"}
+                      {copied === `l${p.id}` ? "คัดลอกแล้ว ✓" : "คัดลอกลิงก์ลูกค้า"}
                     </button>
                     {links[p.id] && (
                       <a className="btn-ghost px-2 py-1 text-xs" href={links[p.id]} target="_blank" rel="noreferrer">
-                        เปิดลิงก์
+                        เปิด
                       </a>
                     )}
                   </div>
