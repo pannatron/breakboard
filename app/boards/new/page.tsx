@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BoardForm, emptyDraft, validateDraft, type BoardDraftState } from "@/components/board-form";
 import { api, ErrorBox } from "@/components/ui";
+import { spreadNumbers } from "@/lib/calc";
 
 type Mode = "image" | "table" | "manual";
 type Draft = BoardDraftState & { warnings?: string[] };
@@ -28,6 +29,12 @@ export default function NewBoardPage() {
   const [error, setError] = useState<string | null>(null);
   const [pasteText, setPasteText] = useState("");
   const [ai, setAi] = useState<string | null | undefined>(undefined);
+  // ?poster=1: start with the poster (a draft board) and open for sale later.
+  const [poster, setPoster] = useState(false);
+  const [spread, setSpread] = useState(true);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("poster") === "1") setPoster(true);
+  }, []);
 
   useEffect(() => {
     api<{ ai: string | null }>("/api/config").then((c) => setAi(c.ai)).catch(() => setAi(null));
@@ -85,15 +92,24 @@ export default function NewBoardPage() {
 
   const save = async () => {
     if (!draft) return;
-    const v = validateDraft(draft);
+    let d = draft;
+    if (poster && spread) {
+      // Spread the winning numbers so every range (1-10, 11-20...) has a prize.
+      const regular = d.prizes.filter((p) => !p.is_last_one).length;
+      const nums = spreadNumbers(regular, d.total_sp);
+      let k = 0;
+      d = { ...d, prizes: d.prizes.map((p) => (p.is_last_one ? p : { ...p, number: nums[k++] })) };
+      setDraft(d);
+    }
+    const v = validateDraft(d);
     if (v) return setError(v);
     setBusy(true);
     setError(null);
     try {
-      const { warnings: _w, ...body } = draft;
+      const { warnings: _w, ...body } = d;
       void _w;
-      const { id } = await api<{ id: number }>("/api/boards", { method: "POST", json: { ...body, source: { mode } } });
-      router.push(`/boards/${id}`);
+      const { id } = await api<{ id: number }>("/api/boards", { method: "POST", json: { ...body, source: { mode }, status: poster ? "draft" : "open" } });
+      router.push(poster ? `/boards/${id}/poster` : `/boards/${id}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -109,8 +125,12 @@ export default function NewBoardPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">สร้างกระดานใหม่</h1>
-        <p className="text-sm text-muted">ดึงข้อมูลอัตโนมัติแล้วตรวจแก้ก่อนบันทึก</p>
+        <h1 className="text-2xl font-bold">{poster ? "ทำโปสเตอร์ใหม่" : "สร้างกระดานใหม่"}</h1>
+        <p className="text-sm text-muted">
+          {poster
+            ? "ใส่ราคาและรางวัล (ใส่รูปลิสต์ราคาให้ AI อ่าน หรือกรอกเอง แล้วค่อยเพิ่มการ์ดจากฐานข้อมูลในหน้าถัดไปก็ได้) · บันทึกเป็นกระดานร่าง ยังไม่เปิดขาย"
+            : "ดึงข้อมูลอัตโนมัติแล้วตรวจแก้ก่อนบันทึก"}
+        </p>
       </div>
 
       <div className="grid gap-3 md:grid-cols-3">
@@ -212,11 +232,17 @@ export default function NewBoardPage() {
           )}
           <BoardForm draft={draft} setDraft={(d) => setDraft({ ...d, warnings: draft.warnings })} />
           <div className="sticky bottom-0 -mx-4 flex justify-end gap-2 border-t border-line bg-ink/95 px-4 py-3 backdrop-blur">
+            {poster && (
+              <label className="mr-auto flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={spread} onChange={(e) => setSpread(e.target.checked)} />
+                สุ่มเลขรางวัลให้กระจายทุกช่วง (เลขท้ายไม่ซ้ำ)
+              </label>
+            )}
             <button className="btn-ghost" onClick={() => setDraft(null)}>
               ล้าง
             </button>
             <button className="btn-gold" disabled={busy} onClick={save}>
-              {busy ? "กำลังบันทึก..." : "บันทึกและเปิดกระดาน"}
+              {busy ? "กำลังบันทึก..." : poster ? "บันทึกแล้วไปทำโปสเตอร์ →" : "บันทึกและเปิดกระดาน"}
             </button>
           </div>
         </>

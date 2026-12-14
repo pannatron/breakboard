@@ -244,7 +244,7 @@ export function BoardSettings({
         <div className="flex flex-wrap justify-between gap-2">
           <div className="flex gap-2">
             <button className={b.status === "open" ? "btn-danger" : "btn-ghost"} onClick={toggleStatus} disabled={busy}>
-              {b.status === "open" ? "ปิดกระดาน" : "เปิดกระดานอีกครั้ง"}
+              {b.status === "open" ? "ปิดกระดาน" : b.status === "draft" ? "▶ เปิดขายกระดานนี้" : "เปิดกระดานอีกครั้ง"}
             </button>
             <button className="btn-ghost text-hit" onClick={removeBoard} disabled={busy}>
               ลบกระดาน

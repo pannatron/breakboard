@@ -5,7 +5,8 @@ export type Promo = { sp: number; price: number; label?: string };
 export type Board = {
   id: number;
   name: string;
-  status: "open" | "closed";
+  /** draft = poster being prepared, not selling yet. */
+  status: "open" | "closed" | "draft";
   price_per_sp: number;
   total_sp: number;
   slots_per_row: number;
@@ -449,4 +450,43 @@ export function discountLines(
   if (early > 0) out.push([`${b.early_sp} SP แรก ×${p.earlySp} (${fmt(b.early_price)}/SP)`, early]);
   if (p.discount > 0) out.push(["ส่วนลดพิเศษ", p.discount]);
   return out;
+}
+
+/**
+ * Winning numbers spread over the whole board: one in each equal slice of 1..total, with as many
+ * different last digits as possible, in random order. So every range (1-10, 11-20, ...) has a chance.
+ */
+export function spreadNumbers(count: number, total: number, rnd: () => number = Math.random): number[] {
+  if (count <= 0) return [];
+  if (count >= total) return Array.from({ length: total }, (_, i) => i + 1).slice(0, count);
+  let best: number[] = [];
+  let bestScore = -1;
+  for (let t = 0; t < 400; t++) {
+    const nums: number[] = [];
+    const used = new Set<number>();
+    // Fill the slices in a random order, each time preferring a last digit not used yet.
+    const order = Array.from({ length: count }, (_, i) => i).sort(() => rnd() - 0.5);
+    const pick: number[] = new Array(count);
+    for (const i of order) {
+      const lo = Math.floor((i * total) / count) + 1;
+      const hi = Math.floor(((i + 1) * total) / count);
+      const all = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+      const fresh = all.filter((n) => !used.has(n % 10));
+      const from = fresh.length ? fresh : all;
+      pick[i] = from[Math.floor(rnd() * from.length)];
+      used.add(pick[i] % 10);
+    }
+    nums.push(...pick);
+    const digits = new Set(nums.map((n) => n % 10)).size;
+    if (new Set(nums).size === count && digits > bestScore) {
+      best = nums;
+      bestScore = digits;
+      if (digits >= Math.min(10, count)) break;
+    }
+  }
+  for (let i = best.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [best[i], best[j]] = [best[j], best[i]];
+  }
+  return best;
 }

@@ -58,6 +58,8 @@ export type BoardInput = {
   promos: Promo[];
   notes?: string | null;
   source?: unknown;
+  /** "draft": a poster being prepared; it opens for sale later. */
+  status?: "open" | "draft";
   prizes: { number: number | null; name: string; value: number; is_last_one: boolean }[];
 };
 
@@ -81,8 +83,8 @@ export function validateBoardInput(b: BoardInput) {
 export async function createBoard(b: BoardInput) {
   validateBoardInput(b);
   const row = await q1(
-    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10) RETURNING id`,
+    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11) RETURNING id`,
     [
       b.name.trim(),
       Math.round(b.price_per_sp),
@@ -94,6 +96,7 @@ export async function createBoard(b: BoardInput) {
       b.notes || null,
       JSON.stringify(b.source ?? null),
       Math.max(1, Math.round(b.slots_per_row || 10)),
+      b.status === "draft" ? "draft" : "open",
     ]
   );
   const id = row!.id as number;
@@ -108,14 +111,14 @@ export async function createBoard(b: BoardInput) {
       sort++,
     ]);
   }
-  await audit("board.create", `สร้างกระดาน "${b.name}" (${b.total_sp} SP, ${b.prizes.length} รางวัล)`, {
+  await audit("board.create", `${b.status === "draft" ? "สร้างโปสเตอร์ (กระดานร่าง)" : "สร้างกระดาน"} "${b.name}" (${b.total_sp} SP, ${b.prizes.length} รางวัล)`, {
     boardId: id,
     detail: { ...b, source: undefined },
   });
   return id;
 }
 
-export async function updateBoardSettings(id: number, patch: Partial<BoardInput> & { status?: "open" | "closed"; poster?: Record<string, unknown> | null }) {
+export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardInput, "status">> & { status?: "open" | "closed"; poster?: Record<string, unknown> | null }) {
   const board = await q1(`SELECT * FROM boards WHERE id=$1`, [id]);
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
   // Poster settings are saved on their own (often, while the shop tweaks the design): no audit entry.
@@ -171,9 +174,9 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   // The opening promo can be set on a board that is already running: re-price everyone on it.
   if (earlyChanged) await recomputeBoard(id);
   await audit(
-    patch.status ? `board.${patch.status === "closed" ? "close" : "reopen"}` : "board.update",
+    patch.status ? `board.${patch.status === "closed" ? "close" : board.status === "draft" ? "launch" : "reopen"}` : "board.update",
     patch.status
-      ? `${patch.status === "closed" ? "ปิด" : "เปิด"}กระดาน "${board.name}"`
+      ? `${patch.status === "closed" ? "ปิด" : board.status === "draft" ? "เปิดขาย" : "เปิด"}กระดาน "${board.name}"`
       : `แก้ไขการตั้งค่ากระดาน "${board.name}"`,
     { boardId: id, detail: patch }
   );
@@ -341,6 +344,7 @@ export async function renamePlayer(id: number, rawName: string, opts: { merge?: 
 
 export async function createTurn(input: TurnInput) {
   const { board, prizes, draws } = await loadBoard(input.boardId);
+  if (board.status === "draft") throw new AppError("กระดานนี้ยังเป็นร่าง กด \"เปิดขายกระดานนี้\" ก่อน");
   if (board.status !== "open") throw new AppError("กระดานนี้ปิดแล้ว");
   const live = draws.filter((d) => !d.voided && d.kind === "draw");
   const remaining = board.total_sp - live.length;
@@ -996,4 +1000,30 @@ export async function searchCardPhotos(query: string) {
 export async function cardPhotoData(id: number) {
   const r = await q1<{ data: string }>(`SELECT data FROM card_photos WHERE id=$1`, [id]);
   return r?.data || null;
+}
+
+/**
+ * Give the prizes new winning numbers in one go (e.g. spread across every range). Only while
+ * nobody has drawn on the board, so no envelope already opened points at a number.
+ */
+export async function renumberPrizes(boardId: number, numbers: Record<string, number>) {
+  const board = await q1(`SELECT * FROM boards WHERE id=$1`, [boardId]);
+  if (!board) throw new AppError("ไม่พบกระดาน", 404);
+  const drawn = await q1(`SELECT id FROM draws WHERE board_id=$1 AND NOT voided LIMIT 1`, [boardId]);
+  if (drawn) throw new AppError("กระดานนี้เริ่มขายแล้ว เปลี่ยนเลขรางวัลทั้งกระดานไม่ได้");
+  const prizes = await q(`SELECT id, is_last_one FROM prizes WHERE board_id=$1`, [boardId]);
+  const ids = new Set(prizes.filter((p) => !p.is_last_one).map((p) => String(p.id)));
+  const seen = new Set<number>();
+  for (const [pid, n] of Object.entries(numbers)) {
+    if (!ids.has(pid)) throw new AppError("รางวัลไม่ถูกต้อง");
+    if (!Number.isInteger(n) || n < 1 || n > board.total_sp) throw new AppError(`เลขรางวัลต้องอยู่ระหว่าง 1-${board.total_sp}`);
+    if (seen.has(n)) throw new AppError(`เลข ${n} ซ้ำกัน`);
+    seen.add(n);
+  }
+  const keep = await q(`SELECT number FROM prizes WHERE board_id=$1 AND number IS NOT NULL AND NOT (id::text = ANY($2::text[]))`, [boardId, Object.keys(numbers)]);
+  for (const k of keep) if (seen.has(k.number)) throw new AppError(`เลข ${k.number} มีรางวัลอื่นใช้อยู่`);
+  // Clear first so swaps don't trip the unique number index.
+  await q(`UPDATE prizes SET number=NULL WHERE id::text = ANY($1::text[])`, [Object.keys(numbers)]);
+  for (const [pid, n] of Object.entries(numbers)) await q(`UPDATE prizes SET number=$1 WHERE id=$2`, [n, Number(pid)]);
+  await audit("prize.renumber", `สุ่มเลขรางวัลใหม่ทั้งกระดาน "${board.name}"`, { boardId, detail: numbers });
 }

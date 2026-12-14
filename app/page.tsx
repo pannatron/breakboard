@@ -22,7 +22,8 @@ export default function Dashboard() {
   }, []);
 
   const open = items?.filter((i) => i.board.status === "open") || [];
-  const closed = items?.filter((i) => i.board.status !== "open") || [];
+  const drafts = items?.filter((i) => i.board.status === "draft") || [];
+  const closed = items?.filter((i) => i.board.status === "closed") || [];
 
   return (
     <div className="space-y-6">
@@ -31,9 +32,14 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold">กระดาน</h1>
           <p className="text-sm text-muted">เลือกกระดานเพื่อบันทึกการจุ่ม หรือสร้างกระดานใหม่จากโปสเตอร์</p>
         </div>
-        <Link href="/boards/new" className="btn-gold">
-          + สร้างกระดาน
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/boards/new?poster=1" className="btn-gold">
+            🎨 ทำโปสเตอร์
+          </Link>
+          <Link href="/boards/new" className="btn-ghost">
+            + สร้างกระดาน
+          </Link>
+        </div>
       </div>
 
       {cfg && (!cfg.auth || !cfg.ai || cfg.db === "pglite") && (
@@ -60,6 +66,16 @@ export default function Dashboard() {
         </Empty>
       )}
 
+      {drafts.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-medium text-muted">โปสเตอร์ที่เตรียมไว้ (ยังไม่เปิดขาย)</h2>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {drafts.map((i) => (
+              <DraftCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} onLaunched={loadBoards} />
+            ))}
+          </div>
+        </section>
+      )}
       {open.length > 0 && (
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {open.map((i) => (
@@ -199,6 +215,46 @@ function BoardCard({ item: { board, stats }, onDelete }: { item: Item; onDelete:
         </Link>
         <button onClick={onDelete} className="ml-auto rounded-md px-2.5 py-1 text-muted hover:bg-hit/15 hover:text-hit">
           🗑 ลบ
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A board still being prepared as a poster: edit the poster, or open it for sale. */
+function DraftCard({ item: { board }, onDelete, onLaunched }: { item: Item; onDelete: () => void; onLaunched: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const launch = async () => {
+    if (!confirm(`เปิดขาย "${board.name}"?\nหลังเปิดขายจะคีย์การจุ่มได้ และเลขรางวัลจะเปลี่ยนทั้งกระดานไม่ได้เมื่อเริ่มขาย`)) return;
+    setBusy(true);
+    try {
+      await api(`/api/boards/${board.id}`, { method: "PATCH", json: { status: "open" } });
+      onLaunched();
+    } catch (e) {
+      alert((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card flex flex-col border-dashed">
+      <Link href={`/boards/${board.id}/poster`} className="block flex-1 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="font-semibold">{board.name}</div>
+          <span className="rounded-full border border-gold/50 bg-gold/10 px-2 py-0.5 text-xs text-gold">ร่าง</span>
+        </div>
+        <div className="num mt-1 text-xs text-muted">
+          {baht(board.price_per_sp)}/SP · {board.total_sp} SP · สร้าง {thaiDate(board.created_at, false)}
+        </div>
+      </Link>
+      <div className="flex items-center gap-1 border-t border-line px-3 py-2 text-sm">
+        <Link href={`/boards/${board.id}/poster`} className="rounded-md px-2.5 py-1 font-semibold text-gold hover:bg-white/10">
+          🎨 แก้โปสเตอร์
+        </Link>
+        <button onClick={launch} disabled={busy} className="rounded-md px-2.5 py-1 text-good hover:bg-white/10">
+          ▶ เปิดขาย
+        </button>
+        <button onClick={onDelete} className="ml-auto rounded-md px-2.5 py-1 text-muted hover:bg-hit/15 hover:text-hit">
+          ลบ
         </button>
       </div>
     </div>

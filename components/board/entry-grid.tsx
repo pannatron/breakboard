@@ -722,7 +722,11 @@ export function EntryGrid({
         </table>
         {!recent.length && <p className="py-8 text-center text-sm text-muted">ยังไม่มีรายการ เริ่มคีย์ที่แถบด้านบนได้เลย</p>}
       </div>
-      {!isOpen && <p className="mt-2 text-xs text-warn">กระดานนี้ปิดแล้ว เปิดใหม่ได้ที่ ตั้งค่า</p>}
+      {!isOpen && (
+        <p className="mt-2 text-xs text-warn">
+          {board.status === "draft" ? "กระดานนี้ยังเป็นร่าง (โปสเตอร์) กด \"เปิดขายกระดานนี้\" ด้านบนก่อนถึงจะคีย์การจุ่มได้" : "กระดานนี้ปิดแล้ว เปิดใหม่ได้ที่ ตั้งค่า"}
+        </p>
+      )}
       <p className="mt-2 text-xs text-muted">{resolutionLabel(false, "keep")} / Buyback / ขายคืน เปลี่ยนทีหลังได้ที่ช่อง "ผู้เล่นเลือก" ยอดเครดิตจะคำนวณใหม่ให้เอง</p>
     </section>
   );

@@ -12,7 +12,8 @@ import "@fontsource/fredoka/latin-600.css";
 import "@fontsource/fredoka/latin-700.css";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toPng, getFontEmbedCSS } from "html-to-image";
-import { fmt } from "@/lib/calc";
+import { fmt, spreadNumbers } from "@/lib/calc";
+import { useRouter } from "next/navigation";
 import { api, ErrorBox } from "@/components/ui";
 import type { BoardData } from "@/components/board/types";
 import { PrizePhoto } from "@/components/board/photo-picker";
@@ -32,6 +33,7 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
   const [busy, setBusy] = useState("");
   const [dbDialog, setDbDialog] = useState<"auto" | "add" | null>(null);
   const loaded = useRef(false);
+  const router = useRouter();
 
   const load = useCallback(async () => {
     try {
@@ -179,6 +181,36 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
     }
   };
 
+  const draft = data?.board.status === "draft";
+  const launch = async () => {
+    if (!data) return;
+    if (!confirm(`เปิดขาย "${data.board.name}"?\nหลังเปิดขายจะคีย์การจุ่มได้ ราคาและรางวัลใช้ตามที่ตั้งไว้ในโปสเตอร์นี้`)) return;
+    setBusy("กำลังเปิดขาย...");
+    try {
+      await api(`/api/boards/${data.board.id}`, { method: "PATCH", json: { status: "open" } });
+      router.push(`/boards/${data.board.id}`);
+    } catch (e) {
+      alert((e as Error).message);
+      setBusy("");
+    }
+  };
+  const noSales = !!data && !data.draws.some((d) => !d.voided);
+  const respread = async () => {
+    if (!data) return;
+    if (!confirm("สุ่มเลขรางวัลใหม่ทั้งกระดาน ให้กระจายทุกช่วงและเลขท้ายไม่ซ้ำ?")) return;
+    const nums = spreadNumbers(regular.length, data.board.total_sp);
+    const numbers = Object.fromEntries(regular.map((p, i) => [String(p.id), nums[i]]));
+    setBusy("กำลังสุ่มเลข...");
+    try {
+      await api(`/api/boards/${data.board.id}/renumber`, { method: "POST", json: { numbers } });
+      await load();
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+
   if (error) return <ErrorBox error={error} />;
   if (!data || !poster) return <div className="text-sm text-muted">กำลังโหลด...</div>;
   const { board } = data;
@@ -187,15 +219,23 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href={`/boards/${board.id}`} className="text-xs text-muted hover:text-white">
-            ← กลับไปกระดาน
+          <Link href={draft ? "/" : `/boards/${board.id}`} className="text-xs text-muted hover:text-white">
+            {draft ? "← หน้าแรก" : "← กลับไปกระดาน"}
           </Link>
-          <h1 className="mt-1 text-2xl font-bold">ทำกระดาน · {board.name}</h1>
+          <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold">
+            ทำกระดาน · {board.name}
+            {draft && <span className="rounded-full border border-gold/50 bg-gold/10 px-2 py-0.5 text-xs font-medium text-gold">ร่าง · ยังไม่เปิดขาย</span>}
+          </h1>
           <div className="text-xs text-muted">
             เลือกธีม จัดลำดับรางวัล ใส่ POP แล้วบันทึกเป็นรูป · {saved === "saving" ? "กำลังบันทึก..." : saved === "saved" ? "บันทึกการตั้งค่าแล้ว" : ""}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          {draft && (
+            <button className="btn-ghost border-good/60 text-good" disabled={!!busy} onClick={launch}>
+              ▶ เปิดขายกระดานนี้
+            </button>
+          )}
           <button className="btn-gold" disabled={!!busy} onClick={exportOne}>
             ⬇ บันทึกรูป ({dim.name})
           </button>
@@ -298,6 +338,14 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
               <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("add")}>
                 ＋ เพิ่มรางวัลจากฐานข้อมูลการ์ด
               </button>
+              {noSales && regular.length > 0 && (
+                <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled={!!busy} onClick={respread}>
+                  🎲 สุ่มเลขรางวัลใหม่
+                </button>
+              )}
+              <Link href={`/boards/${board.id}?edit=1`} className="btn-ghost px-2.5 py-1 text-xs">
+                ✎ แก้ราคา/รางวัล
+              </Link>
             </div>
             <div className="space-y-1.5">
               {regular.map((p, i) => (

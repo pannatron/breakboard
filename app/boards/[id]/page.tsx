@@ -66,7 +66,7 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
           </Link>
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold">
             {board.name}
-            {board.status === "open" ? <RiskBadge risk={stats.risk} /> : <Badge>ปิดแล้ว</Badge>}
+            {board.status === "open" ? <RiskBadge risk={stats.risk} /> : board.status === "draft" ? <Badge tone="gold">ร่าง · ยังไม่เปิดขาย</Badge> : <Badge>ปิดแล้ว</Badge>}
           </h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
             <span className="num">{baht(board.price_per_sp)}/SP</span>
@@ -86,6 +86,25 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          {board.status === "draft" && (
+            <button
+              className="btn-gold"
+              disabled={closing}
+              onClick={async () => {
+                if (!confirm(`เปิดขาย "${board.name}"?\nหลังเปิดขายจะคีย์การจุ่มได้`)) return;
+                setClosing(true);
+                try {
+                  setData(await api<BoardData>(`/api/boards/${board.id}`, { method: "PATCH", json: { status: "open" } }));
+                } catch (e) {
+                  alert((e as Error).message);
+                } finally {
+                  setClosing(false);
+                }
+              }}
+            >
+              ▶ เปิดขายกระดานนี้
+            </button>
+          )}
           {board.status === "open" ? (
             <button
               className="btn-gold"

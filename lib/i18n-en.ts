@@ -2,6 +2,21 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "🎨 ทำโปสเตอร์": "🎨 Make a poster",
+  "ทำโปสเตอร์ใหม่": "New poster",
+  "บันทึกแล้วไปทำโปสเตอร์ →": "Save and design the poster →",
+  "สุ่มเลขรางวัลให้กระจายทุกช่วง (เลขท้ายไม่ซ้ำ)": "Spread prize numbers across every range (different last digits)",
+  "โปสเตอร์ที่เตรียมไว้ (ยังไม่เปิดขาย)": "Posters in progress (not selling yet)",
+  "ร่าง": "Draft",
+  "ร่าง · ยังไม่เปิดขาย": "Draft · not selling yet",
+  "🎨 แก้โปสเตอร์": "🎨 Edit poster",
+  "▶ เปิดขาย": "▶ Open for sale",
+  "▶ เปิดขายกระดานนี้": "▶ Open this board for sale",
+  "← หน้าแรก": "← Home",
+  "🎲 สุ่มเลขรางวัลใหม่": "🎲 Re-roll prize numbers",
+  "✎ แก้ราคา/รางวัล": "✎ Edit prices/prizes",
+  "กำลังเปิดขาย...": "Opening for sale...",
+  "กำลังสุ่มเลข...": "Re-rolling numbers...",
   "📁 คลังรูปของร้าน": "📁 Shop photo library",
   "🔎 ค้นจากฐานข้อมูลการ์ด": "🔎 Search card database",
   "ใส่รูปนี้ให้รางวัล": "Use this picture for the prize",
