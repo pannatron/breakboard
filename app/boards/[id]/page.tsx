@@ -72,6 +72,11 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
                 {p.label || `${p.sp} SP`} {fmt(p.price)}
               </Badge>
             ))}
+            {!!board.early_sp && !!board.early_price && (
+              <Badge tone="gold">
+                {board.early_sp} SP แรก {fmt(board.early_price)}/SP{board.early_sp - stats.soldSp > 0 ? ` · เหลือ ${board.early_sp - stats.soldSp}` : " · หมดแล้ว"}
+              </Badge>
+            )}
             <span>· Buyback {baht(board.buyback_amount)}</span>
             <span>· ขายคืนรางวัล {board.sellback_pct}%</span>
             {board.notes && <span>· {board.notes}</span>}

@@ -4,7 +4,7 @@ import {
   drawEconomics,
   monthRange,
   perRow,
-  priceFor,
+  turnPrice,
   slotLabel,
   type Board,
   type Draw,
@@ -49,6 +49,9 @@ export type BoardInput = {
   total_sp: number;
   slots_per_row?: number;
   allow_repeat?: boolean;
+  early_sp?: number;
+  early_price?: number;
+  early_stack?: boolean;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -139,6 +142,13 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   if (patch.buyback_amount != null) set("buyback_amount", Math.round(patch.buyback_amount));
   if (patch.slots_per_row != null) set("slots_per_row", Math.max(1, Math.round(patch.slots_per_row)));
   if (patch.allow_repeat != null) set("allow_repeat", !!patch.allow_repeat);
+  const earlyChanged =
+    (patch.early_sp != null && Math.round(patch.early_sp) !== board.early_sp) ||
+    (patch.early_price != null && Math.round(patch.early_price) !== board.early_price) ||
+    (patch.early_stack != null && !!patch.early_stack !== board.early_stack);
+  if (patch.early_sp != null) set("early_sp", Math.max(0, Math.round(patch.early_sp)));
+  if (patch.early_price != null) set("early_price", Math.max(0, Math.round(patch.early_price)));
+  if (patch.early_stack != null) set("early_stack", !!patch.early_stack);
   if (patch.sellback_pct != null) set("sellback_pct", Math.round(patch.sellback_pct));
   if (patch.base_card_cost != null) set("base_card_cost", Math.round(patch.base_card_cost));
   if (patch.promos != null) set("promos", JSON.stringify(patch.promos), "::jsonb");
@@ -150,6 +160,8 @@ export async function updateBoardSettings(id: number, patch: Partial<BoardInput>
   if (!fields.length) return;
   vals.push(id);
   await q(`UPDATE boards SET ${fields.join(", ")} WHERE id=$${vals.length}`, vals);
+  // The opening promo can be set on a board that is already running: re-price everyone on it.
+  if (earlyChanged) await recomputeBoard(id);
   await audit(
     patch.status ? `board.${patch.status === "closed" ? "close" : "reopen"}` : "board.update",
     patch.status
@@ -354,9 +366,10 @@ export async function createTurn(input: TurnInput) {
   const player = await findOrCreatePlayer(input.player);
   // Deals are counted on everything this player has drawn on this board (play now, settle later).
   const prevSp = live.filter((d) => d.player_id === player.id).length;
-  const before = priceFor(prevSp, board.price_per_sp, board.promos || []);
-  const after = priceFor(prevSp + n, board.price_per_sp, board.promos || []);
-  const price = { list: n * board.price_per_sp, best: after.best - before.best, label: after.label };
+  // Opening promo: the board's first early_sp SP (in the order they were sold).
+  const earlyN = Math.max(0, Math.min(n, (board.early_sp || 0) - live.length));
+  const tp = turnPrice(board, prevSp, n, earlyN);
+  const price = { list: n * board.price_per_sp, best: tp.best, label: tp.label };
   const charged = input.chargedAmount != null && input.chargedAmount >= 0 ? Math.round(input.chargedAmount) : price.best;
   const turn = await q1(
     `INSERT INTO turns(board_id, player_id, sp_count, list_amount, charged_amount, promo_label, note)
@@ -442,7 +455,10 @@ export async function voidTurn(turnId: number, reason?: string) {
   const b = await q1(`SELECT total_sp FROM boards WHERE id=$1`, [t.board_id]);
   const sold = await q1(`SELECT COUNT(*)::int AS n FROM draws WHERE board_id=$1 AND kind='draw' AND NOT voided`, [t.board_id]);
   if (sold!.n < b!.total_sp) await q(`UPDATE draws SET voided=true WHERE board_id=$1 AND kind='last_one'`, [t.board_id]);
-  await recomputeCharges(t.board_id, t.player_id);
+  // A cancelled round can move later SP into the opening promo, so re-price the whole board then.
+  const eb = await q1(`SELECT early_sp FROM boards WHERE id=$1`, [t.board_id]);
+  if (eb?.early_sp) await recomputeBoard(t.board_id);
+  else await recomputeCharges(t.board_id, t.player_id);
   await audit("turn.void", `ยกเลิกรายการของ ${t.player_name} (${t.sp_count} SP) ที่ "${t.board_name}"${reason ? ` เหตุผล: ${reason}` : ""}`, {
     boardId: t.board_id,
     playerId: t.player_id,
@@ -455,16 +471,34 @@ export async function recomputeCharges(boardId: number, playerId: number) {
   const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
   if (!board) return;
   const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
+  const early = await earlyByTurn(board);
   let cum = 0;
   for (const t of turns) {
-    const before = priceFor(cum, board.price_per_sp, board.promos || []);
-    const after = priceFor(cum + t.sp_count, board.price_per_sp, board.promos || []);
+    const tp = turnPrice(board, cum, t.sp_count, early.get(t.id) || 0);
     // A manual discount (ส่วนลดพิเศษ) stays on its turn when the deal price is recomputed.
-    const charged = Math.max(0, after.best - before.best - (t.discount || 0));
-    if (charged !== t.charged_amount || after.label !== t.promo_label)
-      await q(`UPDATE turns SET charged_amount=$1, promo_label=$2 WHERE id=$3`, [charged, after.label, t.id]);
+    const charged = Math.max(0, tp.best - (t.discount || 0));
+    if (charged !== t.charged_amount || tp.label !== t.promo_label)
+      await q(`UPDATE turns SET charged_amount=$1, promo_label=$2 WHERE id=$3`, [charged, tp.label, t.id]);
     cum += t.sp_count;
   }
+}
+
+/** How many of each round's SP fall inside the board's opening promo (its first early_sp SP sold). */
+async function earlyByTurn(board: Board) {
+  const m = new Map<number, number>();
+  if (!board.early_sp || !board.early_price) return m;
+  const rows = await q<{ turn_id: number }>(
+    `SELECT turn_id FROM draws WHERE board_id=$1 AND kind='draw' AND NOT voided ORDER BY id LIMIT $2`,
+    [board.id, board.early_sp]
+  );
+  for (const r of rows) m.set(r.turn_id, (m.get(r.turn_id) || 0) + 1);
+  return m;
+}
+
+/** Re-price every player on a board (after the opening promo changes, or a cancelled round shifts the order). */
+export async function recomputeBoard(boardId: number) {
+  const players = await q<{ player_id: number }>(`SELECT DISTINCT player_id FROM turns WHERE board_id=$1 AND NOT voided`, [boardId]);
+  for (const p of players) await recomputeCharges(boardId, p.player_id);
 }
 
 /** Set a player's extra discount on a board (total, in baht). It is kept on their latest turn. */
@@ -474,21 +508,24 @@ export async function setDiscount(boardId: number, playerId: number, amount: num
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
   const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
   if (!turns.length) throw new AppError("ผู้เล่นคนนี้ยังไม่ได้จุ่มกระดานนี้");
-  const sp = turns.reduce((n, t) => n + t.sp_count, 0);
-  const full = priceFor(sp, board.price_per_sp, board.promos || []).best;
+  const early = await earlyByTurn(board);
+  const base = new Map<number, number>();
+  let run = 0;
+  for (const t of turns) {
+    base.set(t.id, turnPrice(board, run, t.sp_count, early.get(t.id) || 0).best);
+    run += t.sp_count;
+  }
+  const full = [...base.values()].reduce((a, b) => a + b, 0);
   if (value > full) throw new AppError(`ส่วนลดเกินค่าจุ่ม (${full.toLocaleString()} บาท)`);
   const lastTurn = turns[turns.length - 1];
   // The latest turn must be able to absorb it; spread the rest backwards if needed.
   let left = value;
   const perTurn = new Map<number, number>();
-  let cum = sp;
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
-    const price = priceFor(cum, board.price_per_sp, board.promos || []).best - priceFor(cum - t.sp_count, board.price_per_sp, board.promos || []).best;
-    const take = Math.min(left, price);
+    const take = Math.min(left, base.get(t.id) || 0);
     perTurn.set(t.id, take);
     left -= take;
-    cum -= t.sp_count;
   }
   for (const t of turns) await q(`UPDATE turns SET discount=$1 WHERE id=$2`, [perTurn.get(t.id) || 0, t.id]);
   await recomputeCharges(boardId, playerId);

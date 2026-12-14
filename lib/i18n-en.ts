@@ -2,6 +2,15 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "โปรเปิดกระดาน (ลดราคา SP แรกๆ ของกระดาน)": "Opening promo (discount on the board's first SP)",
+  "SP แรก": "First SP",
+  "ของกระดาน ราคา": "of the board at",
+  "บาท / SP": "baht / SP",
+  "ยกเลิกโปรนี้": "Remove this promo",
+  "ลดซ้อนกับโปร SP DEAL ได้": "Stacks with SP DEAL promos",
+  "หมดแล้ว": "sold out",
+  "นับตามลำดับที่ขายบนกระดาน ใครซื้อได้ SP ที่ 1-": "Counted in the order sold on the board: whoever buys SP 1-",
+  "จะได้ราคานี้ · ไม่ติ๊กลดซ้อน = ลูกค้าได้ราคาที่ถูกกว่าระหว่างโปรนี้กับ SP DEAL · เปลี่ยนค่านี้แล้วระบบคิดราคาใหม่ให้ทุกคนในกระดานนี้ทันที (ใช้กับกระดานที่ขายไปแล้วได้)": "gets this price · Unticked = the customer gets the cheaper of this and the SP DEAL · Changing it re-prices everyone on this board right away (works on boards already selling)",
   "คัดลอกลิงก์ลูกค้า": "Copy customer link",
   "🖼 บันทึกเป็นรูป": "🖼 Save as image",
   "กด \"คัดลอกลิงก์ลูกค้า\" แล้ววางส่งใน LINE ลูกค้าเปิดดูยอดของตัวเองได้โดยไม่ต้องล็อกอิน และกดบันทึกเป็นรูปเองได้ทีละกระดาน": "Press \"Copy customer link\" and paste it in LINE. Customers see their own totals without logging in and can save each board as an image",

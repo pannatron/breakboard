@@ -2,7 +2,7 @@
 # Pushes the latest Breakboard code to GitHub (pannatron/breakboard)
 cd "$(dirname "$0")"
 git add -A
-git commit -m "หน้าสรุปกระดานเหลือปุ่มลิงก์ลูกค้า, ลูกค้าบันทึกรูปรายกระดานเองในลิงก์
+git commit -m "โปรเปิดกระดาน: SP แรกๆ ของกระดานราคาพิเศษ คิดราคาใหม่ทั้งกระดานได้
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_013pVqtMyCShaC4VQUWWynRh"

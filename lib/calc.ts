@@ -11,6 +11,11 @@ export type Board = {
   slots_per_row: number;
   /** Envelopes may be refilled: the same spot and number can be drawn again. */
   allow_repeat?: boolean;
+  /** Opening promo: the board's first early_sp SP sell at early_price each. */
+  early_sp?: number;
+  early_price?: number;
+  /** true: the opening price also comes off on top of the SP deals; false: the customer gets whichever is cheaper. */
+  early_stack?: boolean;
   buyback_amount: number;
   sellback_pct: number;
   base_card_cost: number;
@@ -392,4 +397,30 @@ export function advise(board: Board, s: BoardStats) {
     tips.push(`กรณีแย่สุด: ถ้า ${worstNext10.k} ซองถัดไปออกรางวัลใหญ่สุดติดกัน กำไรจะเหลือ ${fmt(worstNext10.worst)} บาท`);
 
   return { tone, headline, tips, scenarios, breakEvenSp, floorPrice, avgCost, marginPerSp, stopNow: s.pnl, sellAll: expectedAfter(R), bigLeft: big.length };
+}
+
+/**
+ * Price of one round: n SP on top of the prevSp this player already has on the board,
+ * of which earlyN fall inside the board's opening promo (its first early_sp SP).
+ */
+export function turnPrice(
+  b: Pick<Board, "price_per_sp" | "promos" | "early_sp" | "early_price" | "early_stack">,
+  prevSp: number,
+  n: number,
+  earlyN: number
+) {
+  const before = priceFor(prevSp, b.price_per_sp, b.promos || []);
+  const after = priceFor(prevSp + n, b.price_per_sp, b.promos || []);
+  let best = after.best - before.best;
+  let label = after.label;
+  const cut = b.price_per_sp - (b.early_price || 0);
+  if (earlyN > 0 && b.early_sp && b.early_price && cut > 0) {
+    const early = b.early_stack ? best - earlyN * cut : Math.min(best, earlyN * b.early_price + (n - earlyN) * b.price_per_sp);
+    if (early < best) {
+      best = Math.max(0, early);
+      const tag = `${b.early_sp} SP แรก ×${earlyN}`;
+      label = label && b.early_stack ? `${label} + ${tag}` : tag;
+    }
+  }
+  return { best, label };
 }

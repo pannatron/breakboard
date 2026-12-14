@@ -30,6 +30,9 @@ export function BoardSettings({
     base_card_cost: b.base_card_cost,
     notes: b.notes || "",
     promos: (b.promos || []) as Promo[],
+    early_sp: b.early_sp || 0,
+    early_price: b.early_price || 0,
+    early_stack: !!b.early_stack,
   });
   const [prizes, setPrizes] = useState(data.prizes.map((p) => ({ ...p })));
   const [removed, setRemoved] = useState<number[]>([]);
@@ -155,6 +158,41 @@ export function BoardSettings({
           <button className="btn-ghost text-xs" onClick={() => setForm({ ...form, promos: [...form.promos, { sp: 3, price: 0, label: "3 SP DEAL" }] })}>
             + เพิ่มโปร
           </button>
+        </div>
+        <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
+          <label className="label">โปรเปิดกระดาน (ลดราคา SP แรกๆ ของกระดาน)</label>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span>SP แรก</span>
+            <input
+              className="field num w-20 text-center"
+              inputMode="numeric"
+              placeholder="10"
+              value={form.early_sp || ""}
+              onChange={(e) => setForm({ ...form, early_sp: n(e.target.value) })}
+            />
+            <span>ของกระดาน ราคา</span>
+            <input
+              className="field num w-32 text-center"
+              inputMode="numeric"
+              placeholder={String(Math.max(0, form.price_per_sp - 2000))}
+              value={form.early_price ? form.early_price.toLocaleString("en-US") : ""}
+              onChange={(e) => setForm({ ...form, early_price: n(e.target.value) })}
+            />
+            <span>บาท / SP</span>
+            {!!(form.early_sp || form.early_price) && (
+              <button type="button" className="text-xs text-hit" onClick={() => setForm({ ...form, early_sp: 0, early_price: 0 })}>
+                ยกเลิกโปรนี้
+              </button>
+            )}
+          </div>
+          <label className="mt-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-4 w-4" checked={form.early_stack} onChange={(e) => setForm({ ...form, early_stack: e.target.checked })} />
+            ลดซ้อนกับโปร SP DEAL ได้
+          </label>
+          <p className="mt-1 text-xs text-muted">
+            นับตามลำดับที่ขายบนกระดาน ใครซื้อได้ SP ที่ 1-{form.early_sp || "N"} จะได้ราคานี้ · ไม่ติ๊กลดซ้อน = ลูกค้าได้ราคาที่ถูกกว่าระหว่างโปรนี้กับ SP DEAL ·
+            เปลี่ยนค่านี้แล้วระบบคิดราคาใหม่ให้ทุกคนในกระดานนี้ทันที (ใช้กับกระดานที่ขายไปแล้วได้)
+          </p>
         </div>
         <div>
           <label className="label">หมายเหตุ</label>
