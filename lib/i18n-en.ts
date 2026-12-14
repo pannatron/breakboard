@@ -2,6 +2,8 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "🖼 รูปสรุปทั้งกระดาน": "🖼 Whole-board summary image",
+  "รูปสรุปทั้งกระดาน": "Whole-board summary image",
   "🖼 รูปสรุป": "🖼 Summary image",
   "รูปสรุป": "Summary image",
   "กำลังสร้างรูป...": "Creating image...",

@@ -5,7 +5,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { baht, fmt, pct, perRow, resolutionLabel } from "@/lib/calc";
 import { api, Badge, BalanceBadge, ErrorBox, Stat, thaiDate } from "@/components/ui";
 import { summaryText } from "@/components/board/ledger-panel";
-import { SlipButton } from "@/components/board/player-slip";
+import { BoardSummaryButton, SlipButton } from "@/components/board/player-slip";
 import type { BoardData } from "@/components/board/types";
 
 export default function BoardReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -72,6 +72,24 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
           ← กลับไปหน้ากระดาน
         </Link>
         <div className="flex flex-wrap gap-2">
+          <BoardSummaryButton
+            className="btn-gold"
+            input={{
+              boardName: board.name,
+              pricePerSp: board.price_per_sp,
+              totalSp: board.total_sp,
+              status: board.status,
+              stats,
+              players: ledger.players,
+              hits: hits.map(({ d, prize }) => ({
+                tag: d.kind === "last_one" ? "LAST ONE" : `No.${prize.number}`,
+                prize: prize.name,
+                value: prize.value,
+                player: nameByTurn.get(d.turn_id) || "",
+                how: `${resolutionLabel(true, d.resolution)}${d.payout ? ` ${fmt(d.payout)}` : ""}`,
+              })),
+            }}
+          />
           <button className="btn-ghost" onClick={() => copy("shop", shopText)}>
             {copied === "shop" ? "คัดลอกแล้ว ✓" : "คัดลอกสรุปร้าน"}
           </button>

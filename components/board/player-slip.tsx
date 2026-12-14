@@ -214,7 +214,7 @@ function layout(ctx: CanvasRenderingContext2D, s: SlipInput, draw: boolean) {
   return y;
 }
 
-export async function renderSlip(s: SlipInput) {
+async function loadFonts() {
   // Make sure the web fonts (Thai glyphs too) are ready before drawing.
   try {
     await Promise.all([
@@ -225,6 +225,10 @@ export async function renderSlip(s: SlipInput) {
       document.fonts.load(`700 30px "IBM Plex Sans Thai"`, "กข0123"),
     ]);
   } catch {}
+}
+
+export async function renderSlip(s: SlipInput) {
+  await loadFonts();
   const probe = document.createElement("canvas").getContext("2d")!;
   const h = Math.ceil(layout(probe, s, false));
   const canvas = document.createElement("canvas");
@@ -238,8 +242,25 @@ export async function renderSlip(s: SlipInput) {
 
 const fileName = (s: SlipInput) => `${s.boardName} ${s.player.name}`.replace(/[^\p{L}\p{N} _-]+/gu, "").trim().replace(/\s+/g, "_") + ".png";
 
-/** "รูปสรุป" button: opens a preview with save / copy / share. */
+/** "รูปสรุป" button for one player. */
 export function SlipButton({ input, className, label = "รูปสรุป" }: { input: SlipInput; className?: string; label?: string }) {
+  return <ImageButton render={() => renderSlip(input)} name={fileName(input)} title={`รูปสรุปของ ${input.player.name}`} className={className} label={label} />;
+}
+
+/** A button that draws a picture, then opens a preview with share / copy / save. */
+export function ImageButton({
+  render,
+  name,
+  title,
+  className,
+  label,
+}: {
+  render: () => Promise<HTMLCanvasElement>;
+  name: string;
+  title: string;
+  className?: string;
+  label: string;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [msg, setMsg] = useState("");
@@ -258,7 +279,7 @@ export function SlipButton({ input, className, label = "รูปสรุป" }
     setBusy(true);
     setMsg("");
     try {
-      const canvas = await renderSlip(input);
+      const canvas = await render();
       const b = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
       if (!b) throw new Error("สร้างรูปไม่สำเร็จ");
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
@@ -272,14 +293,14 @@ export function SlipButton({ input, className, label = "รูปสรุป" }
     }
   };
 
-  const file = () => new File([blob!], fileName(input), { type: "image/png" });
+  const file = () => new File([blob!], name, { type: "image/png" });
   const canShare = typeof navigator !== "undefined" && !!navigator.canShare && !!blob && navigator.canShare({ files: [file()] });
   const canCopy = typeof window !== "undefined" && "ClipboardItem" in window && !!navigator.clipboard?.write;
 
   const save = () => {
     const a = document.createElement("a");
     a.href = url!;
-    a.download = fileName(input);
+    a.download = name;
     a.click();
     setMsg("บันทึกรูปแล้ว");
   };
@@ -293,7 +314,7 @@ export function SlipButton({ input, className, label = "รูปสรุป" }
   };
   const share = async () => {
     try {
-      await navigator.share({ files: [file()], title: `สรุปยอด ${input.player.name}` });
+      await navigator.share({ files: [file()], title });
     } catch {}
   };
 
@@ -307,13 +328,13 @@ export function SlipButton({ input, className, label = "รูปสรุป" }
           <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/80 p-4" onClick={() => setUrl(null)}>
             <div className="card my-6 w-full max-w-md space-y-3 p-4" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold">รูปสรุปของ {input.player.name}</h3>
+                <h3 className="font-semibold">{title}</h3>
                 <button className="text-muted" onClick={() => setUrl(null)}>
                   ✕
                 </button>
               </div>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={url} alt={`สรุปยอด ${input.player.name}`} className="w-full rounded-lg border border-line" />
+              <img src={url} alt={title} className="w-full rounded-lg border border-line" />
               <div className="flex flex-wrap gap-2">
                 {canShare && (
                   <button className="btn-gold flex-1" onClick={share}>
@@ -337,4 +358,195 @@ export function SlipButton({ input, className, label = "รูปสรุป" }
         )}
     </>
   );
+}
+
+/* ---------------- Whole-board summary for the shop owner ---------------- */
+
+export type BoardSummaryInput = {
+  boardName: string;
+  pricePerSp: number;
+  totalSp: number;
+  status: string;
+  stats: { soldSp: number; revenue: number; discounts: number; payouts: number; goodsOut: number; pnl: number };
+  players: LedgerPlayer[];
+  hits: { tag: string; prize: string; value: number; player: string; how: string }[];
+};
+
+function boardLayout(ctx: CanvasRenderingContext2D, s: BoardSummaryInput, draw: boolean) {
+  const inner = W - PAD * 2;
+  const text = (t: string, x: number, yy: number, font: string, color: string, align: CanvasTextAlign = "left") => {
+    if (!draw) return;
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(t, x, yy);
+  };
+  const headH = 230;
+  if (draw) {
+    ctx.fillStyle = C.ink;
+    ctx.fillRect(0, 0, W, 99999);
+    const g = ctx.createLinearGradient(0, 0, 0, headH);
+    g.addColorStop(0, "#2a64e6");
+    g.addColorStop(1, "#1745b5");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, headH);
+    ctx.fillStyle = C.red;
+    for (const [a, b2, c2] of [
+      [0, 210, 150],
+      [W, W - 210, W - 150],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(a, 0);
+      ctx.lineTo(b2, 0);
+      ctx.lineTo(c2, headH);
+      ctx.lineTo(a, headH);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, headH, W, 10);
+    ctx.fillStyle = C.white;
+    ctx.fillRect(0, headH + 10, W, 8);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, headH + 18, W, 10);
+  }
+  text("สรุปยอดทั้งกระดาน", W / 2, 72, `700 34px ${BODY}`, "rgba(255,255,255,0.85)", "center");
+  let size = 56;
+  ctx.font = `800 ${size}px ${DISPLAY}`;
+  while (size > 36 && ctx.measureText(s.boardName).width > inner - 200) ctx.font = `800 ${--size}px ${DISPLAY}`;
+  text(fit(ctx, s.boardName, inner - 200), W / 2, 142, `800 ${size}px ${DISPLAY}`, C.white, "center");
+  const now = new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  text(`${fmt(s.pricePerSp)} บาท / SP · ${s.status === "closed" ? "ปิดแล้ว" : "ยังเปิดอยู่"} · ${now}`, W / 2, 192, `500 28px ${BODY}`, "rgba(255,255,255,0.8)", "center");
+  let y = headH + 28 + 36;
+
+  // Stat tiles: 3 per row.
+  const owedSum = s.players.filter((p) => p.owed > 0).reduce((a, p) => a + p.owed, 0);
+  const owedN = s.players.filter((p) => p.owed > 0).length;
+  const backSum = s.players.filter((p) => p.owed < 0).reduce((a, p) => a - p.owed, 0);
+  const tiles: [string, string, string, string?][] = [
+    ["ขายได้", `${s.stats.soldSp}/${s.totalSp} SP`, `${s.players.length} คน`, C.gold],
+    ["ยอดขาย", fmt(s.stats.revenue), s.stats.discounts ? `ส่วนลดโปร ${fmt(s.stats.discounts)}` : "บาท"],
+    ["ร้านคืนเงิน", fmt(s.stats.payouts), "Buyback + ขายคืน"],
+    ["การ์ดรางวัลออกไป", fmt(s.stats.goodsOut), `${s.hits.length} รางวัล`],
+    ["กำไร", `${s.stats.pnl < 0 ? "−" : ""}${fmt(Math.abs(s.stats.pnl))}`, "บาท", s.stats.pnl >= 0 ? C.good : C.hit],
+    ["ลูกค้าค้างจ่าย", fmt(owedSum), backSum ? `${owedN} คน · ร้านคืน ${fmt(backSum)}` : `${owedN} คน`, owedSum ? C.gold : C.good],
+  ];
+  const tw = (inner - 2 * 16) / 3, th = 138;
+  tiles.forEach(([label, val, sub, color], i) => {
+    const tx = PAD + (i % 3) * (tw + 16), ty = y + Math.floor(i / 3) * (th + 16);
+    if (draw) {
+      roundRect(ctx, tx, ty, tw, th, 16);
+      ctx.fillStyle = C.panel;
+      ctx.fill();
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    text(label, tx + 22, ty + 40, `500 24px ${BODY}`, C.muted);
+    if (draw) ctx.font = `800 40px ${DISPLAY}`;
+    text(fit(ctx, val, tw - 44), tx + 22, ty + 90, `800 40px ${DISPLAY}`, color || C.white);
+    if (draw) ctx.font = `500 21px ${BODY}`;
+    text(fit(ctx, sub, tw - 44), tx + 22, ty + 122, `500 21px ${BODY}`, C.muted);
+  });
+  y += 2 * th + 16 + 50;
+
+  // Player table
+  text("ยอดรายคน", PAD, y, `800 36px ${DISPLAY}`, C.white);
+  y += 26;
+  const col = { sp: 420, charge: 580, back: 720, paid: 850, bal: W - PAD };
+  const head = (yy: number) => {
+    text("ผู้เล่น", PAD, yy, `600 22px ${BODY}`, C.muted);
+    text("SP", col.sp, yy, `600 22px ${BODY}`, C.muted, "right");
+    text("ค่าจุ่ม", col.charge, yy, `600 22px ${BODY}`, C.muted, "right");
+    text("ร้านคืน", col.back, yy, `600 22px ${BODY}`, C.muted, "right");
+    text("ชำระแล้ว", col.paid, yy, `600 22px ${BODY}`, C.muted, "right");
+    text("ค้าง / คืน", col.bal, yy, `600 22px ${BODY}`, C.muted, "right");
+  };
+  head(y + 30);
+  y += 46;
+  if (draw) {
+    ctx.fillStyle = C.line;
+    ctx.fillRect(PAD, y, inner, 2);
+  }
+  const num = `700 28px ${DISPLAY}`;
+  s.players.forEach((p, i) => {
+    const hitLine = p.hits.map((h) => `${h.kind === "last_one" ? "LAST" : `No.${h.number}`} ${h.prize_name}`).join(", ");
+    const rh = hitLine ? 96 : 66;
+    if (draw && i % 2 === 0) {
+      ctx.fillStyle = "rgba(255,255,255,0.03)";
+      ctx.fillRect(PAD, y + 2, inner, rh);
+    }
+    if (draw) ctx.font = `600 28px ${BODY}`;
+    text(fit(ctx, p.name, col.sp - 70 - PAD), PAD + 8, y + 44, `600 28px ${BODY}`, C.white);
+    text(String(p.sp), col.sp, y + 44, num, C.white, "right");
+    text(fmt(p.charges), col.charge, y + 44, num, C.white, "right");
+    text(p.payouts ? `−${fmt(p.payouts)}` : "-", col.back, y + 44, num, p.payouts ? C.good : C.muted, "right");
+    text(p.paid ? fmt(p.paid) : "-", col.paid, y + 44, num, C.white, "right");
+    text(p.owed > 0 ? fmt(p.owed) : p.owed < 0 ? `คืน ${fmt(-p.owed)}` : "✓ เคลียร์", col.bal, y + 44, num, p.owed > 0 ? C.gold : p.owed < 0 ? C.good : C.muted, "right");
+    if (hitLine) {
+      if (draw) ctx.font = `500 22px ${BODY}`;
+      text(`★ ${fit(ctx, hitLine, inner - 60)}`, PAD + 8, y + 80, `500 22px ${BODY}`, C.hit);
+    }
+    y += rh;
+    if (draw) {
+      ctx.fillStyle = C.line;
+      ctx.fillRect(PAD, y + 2, inner, 1);
+    }
+  });
+  if (!s.players.length) {
+    text("ยังไม่มีผู้เล่น", W / 2, y + 50, `500 26px ${BODY}`, C.muted, "center");
+    y += 70;
+  }
+  // Totals
+  const sum = (f: (p: LedgerPlayer) => number) => s.players.reduce((a, p) => a + f(p), 0);
+  y += 8;
+  if (draw) {
+    roundRect(ctx, PAD, y, inner, 70, 14);
+    ctx.fillStyle = C.panel2;
+    ctx.fill();
+  }
+  text("รวม", PAD + 16, y + 46, `800 30px ${DISPLAY}`, C.gold);
+  text(String(sum((p) => p.sp)), col.sp, y + 46, num, C.white, "right");
+  text(fmt(sum((p) => p.charges)), col.charge, y + 46, num, C.white, "right");
+  const backAll = sum((p) => p.payouts), paidAll = sum((p) => p.paid);
+  text(backAll ? `−${fmt(backAll)}` : "-", col.back, y + 46, num, backAll ? C.good : C.muted, "right");
+  text(paidAll ? fmt(paidAll) : "-", col.paid, y + 46, num, paidAll ? C.white : C.muted, "right");
+  text(fmt(owedSum), col.bal, y + 46, num, C.gold, "right");
+  y += 70 + 50;
+
+  // Prizes that came out
+  if (s.hits.length) {
+    text("รางวัลที่ออก", PAD, y, `800 36px ${DISPLAY}`, C.white);
+    y += 20;
+    for (const h of s.hits) {
+      y += 50;
+      text(h.tag, PAD + 8, y, `800 26px ${DISPLAY}`, C.gold);
+      if (draw) ctx.font = `600 26px ${BODY}`;
+      text(fit(ctx, h.prize, 330), PAD + 130, y, `600 26px ${BODY}`, C.white);
+      const right = `${fmt(h.value)} · ${h.how}`;
+      ctx.font = `500 24px ${BODY}`;
+      const room = W - PAD - ctx.measureText(right).width - 24 - (PAD + 480);
+      ctx.font = `600 26px ${BODY}`;
+      text(`→ ${fit(ctx, h.player, Math.max(80, room - 30))}`, PAD + 480, y, `600 26px ${BODY}`, C.white);
+      text(right, W - PAD, y, `500 24px ${BODY}`, C.muted, "right");
+    }
+    y += 50;
+  }
+  text("สร้างจากระบบ Breakboard", W / 2, y + 10, `500 22px ${BODY}`, C.muted, "center");
+  return y + 50;
+}
+
+export async function renderBoardSummary(s: BoardSummaryInput) {
+  await loadFonts();
+  const probe = document.createElement("canvas").getContext("2d")!;
+  const h = Math.ceil(boardLayout(probe, s, false));
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = h;
+  boardLayout(canvas.getContext("2d")!, s, true);
+  return canvas;
+}
+
+export function BoardSummaryButton({ input, className }: { input: BoardSummaryInput; className?: string }) {
+  const name = `สรุป ${input.boardName}`.replace(/[^\p{L}\p{N} _-]+/gu, "").trim().replace(/\s+/g, "_") + ".png";
+  return <ImageButton render={() => renderBoardSummary(input)} name={name} title="รูปสรุปทั้งกระดาน" className={className} label="🖼 รูปสรุปทั้งกระดาน" />;
 }
