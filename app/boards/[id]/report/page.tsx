@@ -2,7 +2,7 @@
 // End-of-board summary for the shop, with each player's settlement and personal link.
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
-import { baht, fmt, pct, perRow, promoText, resolutionLabel } from "@/lib/calc";
+import { baht, discountLines, fmt, pct, perRow, promoText, resolutionLabel } from "@/lib/calc";
 import { api, Badge, BalanceBadge, ErrorBox, Stat, thaiDate } from "@/components/ui";
 import { BoardSummaryButton } from "@/components/board/player-slip";
 import type { BoardData } from "@/components/board/types";
@@ -124,6 +124,7 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
             <tr>
               <th>ผู้เล่น</th>
               <th className="text-right">ซอง</th>
+              <th className="text-right">ส่วนลด</th>
               <th className="text-right">ค่าจุ่ม</th>
               <th className="text-right">ร้านคืน</th>
               <th className="text-right">ชำระแล้ว</th>
@@ -145,14 +146,20 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
                   {p.hits.length > 0 && <div className="text-xs text-hit">โดน {p.hits.map((h) => h.prize_name).join(", ")}</div>}
                 </td>
                 <td className="num text-right">{p.sp}</td>
-                <td className="num text-right">
-                  {fmt(p.charges)}
-                  {(p.saved > 0 || p.discount > 0) && (
-                    <div className="text-xs text-good">
-                      {[p.saved > 0 ? `โปร −${fmt(p.saved)}` : "", p.discount > 0 ? `พิเศษ −${fmt(p.discount)}` : ""].filter(Boolean).join(" · ")}
+                <td className="text-right">
+                  {discountLines(board, p).length ? (
+                    <div className="space-y-0.5">
+                      {discountLines(board, p).map(([label, amt]) => (
+                        <div key={label} className="whitespace-nowrap text-xs">
+                          <span className="text-muted">{label}</span> <span className="num font-semibold text-good">−{fmt(amt)}</span>
+                        </div>
+                      ))}
                     </div>
+                  ) : (
+                    <span className="text-muted">-</span>
                   )}
                 </td>
+                <td className="num text-right">{fmt(p.charges)}</td>
                 <td className="num text-right text-good">{p.payouts ? `−${fmt(p.payouts)}` : "-"}</td>
                 <td className="num text-right">{p.paid ? fmt(p.paid) : "-"}</td>
                 <td className="text-right">

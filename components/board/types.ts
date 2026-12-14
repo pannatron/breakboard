@@ -10,6 +10,10 @@ export type LedgerPlayer = {
   list: number;
   saved: number;
   discount: number;
+  /** saved split by where it came from: SP deals, and the opening promo (earlySp SP at the opening price). */
+  dealSaved?: number;
+  earlySaved?: number;
+  earlySp?: number;
   payouts: number;
   paid: number;
   owed: number;

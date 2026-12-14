@@ -431,3 +431,18 @@ export function promoText(b: Pick<Board, "promos" | "early_sp" | "early_price" |
   if (b.early_sp && b.early_price) parts.push(`${b.early_sp} SP แรก ${fmt(b.early_price)}/SP${b.early_stack ? " (ลดซ้อนได้)" : ""}`);
   return parts.join(" · ");
 }
+
+/** A player's discounts as short lines: [label, amount], e.g. ["3 SP DEAL", 1200], ["10 SP แรก ×3 (12,900/SP)", 6000]. */
+export function discountLines(
+  b: Pick<Board, "promos" | "early_sp" | "early_price">,
+  p: { saved: number; discount: number; dealSaved?: number; earlySaved?: number; earlySp?: number }
+): [string, number][] {
+  const out: [string, number][] = [];
+  const deals = (b.promos || []).filter((x) => x.sp > 1 && x.price > 0).map((x) => x.label || `${x.sp} SP DEAL`);
+  const deal = p.dealSaved ?? p.saved;
+  const early = p.earlySaved ?? 0;
+  if (deal > 0) out.push([deals.length ? deals.join(" / ") : "ส่วนลดโปร", deal]);
+  if (early > 0) out.push([`${b.early_sp} SP แรก ×${p.earlySp} (${fmt(b.early_price)}/SP)`, early]);
+  if (p.discount > 0) out.push(["ส่วนลดพิเศษ", p.discount]);
+  return out;
+}

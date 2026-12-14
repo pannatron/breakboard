@@ -60,7 +60,7 @@ export default async function PublicPlayerReport({ params }: { params: Promise<{
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const me = ledger.players.find((p: any) => p.id === t.playerId);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      if (b && me) slips[id] = { boardName: b.name, pricePerSp: b.price_per_sp, promo: promoText(b), buyback: b.buyback_amount, perRow: ledger.perRow, player: me as any };
+      if (b && me) slips[id] = { board: b, boardName: b.name, pricePerSp: b.price_per_sp, promo: promoText(b), buyback: b.buyback_amount, perRow: ledger.perRow, player: me as any };
     })
   ).catch(() => {});
   const updatedAt = new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" });

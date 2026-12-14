@@ -2,7 +2,7 @@
 // A player's board summary drawn as a picture (PNG) to send in LINE: save, copy or share it.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fmt, fromSlot } from "@/lib/calc";
+import { discountLines, fmt, fromSlot } from "@/lib/calc";
 import type { LedgerPlayer } from "./types";
 
 const C = {
@@ -24,6 +24,8 @@ const DISPLAY = '"Kanit", "IBM Plex Sans Thai", sans-serif';
 const BODY = '"IBM Plex Sans Thai", "Kanit", sans-serif';
 
 export type SlipInput = {
+  /** For naming the discounts ("3 SP DEAL", "10 SP แรก ×3"). */
+  board?: { promos: { sp: number; price: number; label?: string }[]; early_sp?: number; early_price?: number };
   boardName: string;
   pricePerSp: number;
   /** The board's promotions in one line (shown under the price). */
@@ -199,8 +201,7 @@ function layout(ctx: CanvasRenderingContext2D, s: SlipInput, draw: boolean) {
   // Money lines
   const lines: [string, string, string?][] = [];
   lines.push(["ราคาเต็ม", fmt(p.list)]);
-  if (p.saved > 0) lines.push(["ส่วนลดโปร", `−${fmt(p.saved)}`, C.good]);
-  if (p.discount > 0) lines.push(["ส่วนลดพิเศษ", `−${fmt(p.discount)}`, C.good]);
+  for (const [label, amt] of discountLines(s.board || { promos: [] }, p)) lines.push([label, `−${fmt(amt)}`, C.good]);
   lines.push(["ค่าจุ่ม", fmt(p.charges)]);
   if (p.buybacks) lines.push([`Buyback ${p.buybacks} ใบ × ${fmt(s.buyback)}`, `−${fmt(p.buybacks * s.buyback)}`, C.good]);
   const sell = p.payouts - p.buybacks * s.buyback;

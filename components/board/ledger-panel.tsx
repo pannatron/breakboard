@@ -1,7 +1,7 @@
 "use client";
 // Credit settlement per player on this board: play first, pay later.
-import { useState } from "react";
-import { fmt, promoText, slotLabel } from "@/lib/calc";
+import { Fragment, useState } from "react";
+import { discountLines, fmt, promoText, slotLabel } from "@/lib/calc";
 import { api, BalanceBadge, renamePlayerFlow, thaiDate } from "@/components/ui";
 import type { BoardData, LedgerPlayer } from "./types";
 import { SlipButton } from "./player-slip";
@@ -126,18 +126,12 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                   <div className="num grid grid-cols-2 gap-x-4 gap-y-0.5">
                     <span className="text-muted">ราคาเต็ม</span>
                     <span className="text-right">{fmt(p.list)}</span>
-                    {p.saved > 0 && (
-                      <>
-                        <span className="text-muted">ส่วนลดโปร</span>
-                        <span className="text-right text-good">−{fmt(p.saved)}</span>
-                      </>
-                    )}
-                    {p.discount > 0 && (
-                      <>
-                        <span className="text-muted">ส่วนลดพิเศษ</span>
-                        <span className="text-right text-good">−{fmt(p.discount)}</span>
-                      </>
-                    )}
+                    {discountLines(board, p).map(([label, amt]) => (
+                      <Fragment key={label}>
+                        <span className="text-muted">{label}</span>
+                        <span className="text-right text-good">−{fmt(amt)}</span>
+                      </Fragment>
+                    ))}
                     <span className="text-muted">ค่าจุ่ม</span>
                     <span className="text-right">{fmt(p.charges)}</span>
                     <span className="text-muted">
@@ -210,7 +204,7 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                     <SlipButton
                       className="btn-ghost py-1"
                       label="🖼 รูปสรุป"
-                      input={{ boardName: board.name, pricePerSp: board.price_per_sp, promo: promoText(board), buyback: board.buyback_amount, perRow: ledger.perRow, player: p }}
+                      input={{ board, boardName: board.name, pricePerSp: board.price_per_sp, promo: promoText(board), buyback: board.buyback_amount, perRow: ledger.perRow, player: p }}
                     />
                   </div>
                   {ledger.payments.filter((x) => x.player_id === p.id).length > 0 && (

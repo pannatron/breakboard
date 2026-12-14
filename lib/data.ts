@@ -600,14 +600,42 @@ export async function boardLedger(boardId: number) {
     q(`SELECT * FROM payments WHERE board_id=$1 AND NOT voided ORDER BY id DESC`, [boardId]),
   ]);
   const payments = paymentRows.map(normalize);
+  // Where each player's discount came from: SP deals vs the opening promo (first SP of the board).
+  const breakdown = new Map<number, { dealSaved: number; earlySaved: number; earlySp: number }>();
+  if (board) {
+    const [turnRows, early] = await Promise.all([
+      q(`SELECT id, player_id, sp_count, list_amount FROM turns WHERE board_id=$1 AND NOT voided ORDER BY id`, [boardId]),
+      earlyByTurn(board),
+    ]);
+    const run = new Map<number, number>();
+    for (const t of turnRows) {
+      const cum = run.get(t.player_id) || 0;
+      const e = early.get(t.id) || 0;
+      const base = turnPrice(board, cum, t.sp_count, e).best;
+      const dealOnly = turnPrice(board, cum, t.sp_count, 0).best;
+      const x = breakdown.get(t.player_id) || { dealSaved: 0, earlySaved: 0, earlySp: 0 };
+      if (base < dealOnly) {
+        // Opening promo used. Not stacked: it replaced the deal for this round.
+        if (board.early_stack) {
+          x.dealSaved += t.list_amount - dealOnly;
+          x.earlySaved += dealOnly - base;
+        } else x.earlySaved += t.list_amount - base;
+        x.earlySp += e;
+      } else x.dealSaved += t.list_amount - base;
+      breakdown.set(t.player_id, x);
+      run.set(t.player_id, cum + t.sp_count);
+    }
+  }
   return {
     perRow: per,
     payments,
     players: players
       .map((p) => {
         const mine = draws.filter((d) => d.player_id === p.id);
+        const bd = breakdown.get(p.id) || { dealSaved: 0, earlySaved: 0, earlySp: 0 };
         return {
           ...p,
+          ...bd,
           saved: p.list - p.charges - p.discount, // deal savings only; the manual discount is shown on its own
           owed: p.charges - p.payouts - p.paid,
           hits: mine.filter((d) => d.prize_name),

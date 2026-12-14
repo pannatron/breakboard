@@ -2,6 +2,7 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "ส่วนลด": "Discounts",
   "ไม่มีโปร": "no promo",
   "(ลดซ้อนได้)": "(stacks)",
   "พิเศษ": "special",
