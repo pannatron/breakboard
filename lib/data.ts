@@ -214,9 +214,13 @@ export async function deleteBoard(id: number) {
   await audit("board.delete", `ลบกระดาน "${b.name}" (${b.total_sp} SP)`, { detail: { boardId: id, name: b.name } });
 }
 
-export async function updatePrize(prizeId: number, patch: { name?: string; value?: number; number?: number }) {
+export async function updatePrize(prizeId: number, patch: { name?: string; value?: number; number?: number; photo_id?: number | null }) {
   const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
   if (!p) throw new AppError("ไม่พบรางวัล", 404);
+  if (patch.photo_id !== undefined) {
+    await q(`UPDATE prizes SET photo_id=$1 WHERE id=$2`, [patch.photo_id ? Number(patch.photo_id) : null, prizeId]);
+    if (patch.name == null && patch.value == null && patch.number == null) return;
+  }
   if (patch.number != null && !p.is_last_one && Number(patch.number) !== p.number) {
     const drawn = await q1(`SELECT id FROM draws WHERE prize_id=$1 AND NOT voided`, [prizeId]);
     if (drawn) throw new AppError(`รางวัล "${p.name}" มีคนได้ไปแล้ว เปลี่ยนเลขไม่ได้`);
@@ -959,4 +963,31 @@ export async function listLogs(opts: { boardId?: number; playerId?: number; limi
       params
     )
   ).map(normalize);
+}
+
+/* ---------------- Card photo library (the shop's own photos) ---------------- */
+
+export async function addCardPhoto(name: string, data: string) {
+  name = (name || "").trim();
+  if (!name) throw new AppError("ใส่ชื่อการ์ด");
+  if (!/^data:image\/(jpeg|png|webp);base64,/.test(data)) throw new AppError("ไฟล์รูปไม่ถูกต้อง");
+  if (data.length > 1_500_000) throw new AppError("รูปใหญ่เกินไป");
+  const r = await q1<{ id: number }>(`INSERT INTO card_photos (name, data) VALUES ($1,$2) RETURNING id`, [name, data]);
+  await audit("photo.add", `เพิ่มรูปการ์ด "${name}"`, {});
+  return { id: r!.id, name };
+}
+
+/** Search the library by name: every word typed must appear (case-insensitive). */
+export async function searchCardPhotos(query: string) {
+  const words = (query || "").trim().split(/\s+/).filter(Boolean).slice(0, 6);
+  const where = words.map((_, i) => `name ILIKE $${i + 1}`).join(" AND ");
+  return q<{ id: number; name: string }>(
+    `SELECT id, name FROM card_photos ${where ? `WHERE ${where}` : ""} ORDER BY id DESC LIMIT 40`,
+    words.map((w) => `%${w}%`)
+  );
+}
+
+export async function cardPhotoData(id: number) {
+  const r = await q1<{ data: string }>(`SELECT data FROM card_photos WHERE id=$1`, [id]);
+  return r?.data || null;
 }

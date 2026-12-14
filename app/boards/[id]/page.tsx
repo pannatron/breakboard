@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { baht, fmt, pct, resolutionLabel } from "@/lib/calc";
+import { baht, fmt, pct, promoText, resolutionLabel } from "@/lib/calc";
 import { api, Badge, ErrorBox, HeatTag, RiskBadge, Stat } from "@/components/ui";
 import { BoardSettings } from "@/components/board-settings";
 import { EntryGrid } from "@/components/board/entry-grid";
@@ -10,6 +10,8 @@ import { LedgerPanel } from "@/components/board/ledger-panel";
 import { NumbersReport } from "@/components/board/numbers-report";
 import { AdvisorPanel } from "@/components/board/advisor-panel";
 import type { BoardData } from "@/components/board/types";
+import { PosterButtons } from "@/components/board/poster";
+import { PrizePhoto } from "@/components/board/photo-picker";
 
 export default function BoardPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -106,6 +108,28 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
           <Link href={`/boards/${board.id}/report`} className={board.status === "open" ? "btn-ghost" : "btn-gold"}>
             {board.status === "open" ? "ดูสรุป" : "รายงานสรุปกระดาน"}
           </Link>
+          <PosterButtons
+            input={{
+              boardName: board.name,
+              pricePerSp: board.price_per_sp,
+              promo: promoText(board),
+              totalSp: board.total_sp,
+              soldSp: stats.soldSp,
+              closed: board.status === "closed",
+              prizes: prizes.map((p) => {
+                const d = live.find((x) => x.prize_id === p.id);
+                return {
+                  number: p.number,
+                  name: p.name,
+                  value: p.value,
+                  isLastOne: p.is_last_one,
+                  drawn: !!d,
+                  winner: d ? playerByTurn.get(d.turn_id) : undefined,
+                  photo: p.photo_id ? `/api/card-photos/${p.photo_id}` : null,
+                };
+              }),
+            }}
+          />
           <Link href={`/logs?board=${board.id}`} className="btn-ghost">
             Log
           </Link>
@@ -158,6 +182,7 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
                 const d = live.find((x) => x.prize_id === p.id);
                 return (
                   <div key={p.id} className={`flex items-center gap-3 rounded-xl border-2 px-2.5 py-2 transition ${d ? "border-line opacity-45" : p.is_last_one ? "border-gold bg-gold/10" : "border-[#e3293b]/70 bg-panel2 hover:border-[#e3293b]"}`}>
+                    <PrizePhoto prizeId={p.id} prizeName={p.name} photoId={p.photo_id} onChanged={load} />
                     <div className={`num grid h-11 w-14 shrink-0 place-items-center rounded-lg border-2 text-center leading-none ${d ? "border-line bg-panel text-muted" : "border-[#e3293b] bg-white text-ink"}`}>
                       {p.is_last_one ? (
                         <span className="text-xs font-bold">LAST<br />ONE</span>

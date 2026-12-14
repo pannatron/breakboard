@@ -2,6 +2,21 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "🖼 โปสเตอร์ + สถานะ": "🖼 Poster + status",
+  "🖼 โปสเตอร์เปิดกระดาน": "🖼 Launch poster",
+  "โปสเตอร์กระดาน (สถานะล่าสุด)": "Board poster (latest status)",
+  "โปสเตอร์เปิดกระดาน": "Launch poster",
+  "เปลี่ยนรูปการ์ด": "Change card photo",
+  "ใส่รูปการ์ด": "Add card photo",
+  "รูปการ์ด:": "Card photo:",
+  "ค้นหาชื่อการ์ดในคลังรูปของร้าน": "Search card names in the shop's photo library",
+  "+ อัปโหลดรูปใหม่": "+ Upload new photo",
+  "เอารูปออก": "Remove photo",
+  "กำลังอัปโหลด...": "Uploading...",
+  "กำลังค้นหา...": "Searching...",
+  "คลังรูปการ์ดของร้าน: อัปโหลดครั้งเดียว ใช้ซ้ำได้ทุกกระดาน · รูปถูกย่อให้เล็กลงก่อนเก็บ": "Shop card photo library: upload once, reuse on every board · photos are shrunk before saving",
+  "รูปใหญ่เกินไป": "Image too large",
+  "ใส่ชื่อการ์ด": "Enter the card name",
   "ส่วนลด": "Discounts",
   "ไม่มีโปร": "no promo",
   "(ลดซ้อนได้)": "(stacks)",

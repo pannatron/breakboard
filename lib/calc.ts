@@ -33,6 +33,8 @@ export type Prize = {
   value: number;
   is_last_one: boolean;
   sort: number;
+  /** The shop's own photo of the card (card_photos.id). */
+  photo_id?: number | null;
 };
 
 export type Resolution = "keep" | "buyback" | "sellback";
