@@ -277,7 +277,7 @@ export async function searchCards(q: string, lang: CardLang, limit = 60, opts: {
   const cards = list.map((b) => toCard(b, lang, names));
   // Exact number first, then newest sets first (secret rares first within a set).
   // With a year: cards from that era first. Then the exact number, then newest sets (secret rares first).
-  const gap = (c: DbCard) => Math.min(yearGap(c, opts.year), 3);
+  const gap = (c: DbCard) => yearGap(c, opts.year); // closest era to the year first
   const score = (c: DbCard) => (sameNumber(c.localId, number) ? 0 : 1);
   return cards
     .sort((a, b) => gap(a) - gap(b) || score(a) - score(b) || b.order - a.order || Number(b.secret) - Number(a.secret) || a.localId.localeCompare(b.localId))
@@ -303,7 +303,7 @@ export async function searchOfficialJa(keyword: string, opts: { year?: number | 
       thumb: proxied(c.image), full: proxied(c.image), era, secret: false, order: setOrder(c.set, "ja"), source: "official",
     };
   });
-  const gap = (c: DbCard) => Math.min(yearGap(c, opts.year), 3);
+  const gap = (c: DbCard) => yearGap(c, opts.year); // closest era to the year first
   return cards.sort((a, b) => gap(a) - gap(b) || b.order - a.order).slice(0, opts.limit ?? 60);
 }
 

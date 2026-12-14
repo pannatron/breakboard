@@ -2,7 +2,7 @@
 // Search the Pokémon card database (TCGdex) by name, set code + number, in Japanese/English/Thai/Chinese.
 // Shows pictures, set, number, rarity and market prices; the caller decides what "use this card" does.
 import { useEffect, useRef, useState } from "react";
-import { CARD_LANGS, ERAS, cardDetail, officialKeyword, searchCards, searchOfficialJa, type CardLang, type DbCard, type DbCardDetail, type EraId } from "@/lib/carddb";
+import { CARD_LANGS, ERAS, cardDetail, officialKeyword, searchCards, searchOfficialJa, yearGap, yearOf, type CardLang, type DbCard, type DbCardDetail, type EraId } from "@/lib/carddb";
 
 const LANG_KEY = "bb.cardLang";
 
@@ -52,8 +52,12 @@ export function CardDbSearch({
         if (lang === "ja") {
           const kw = officialKeyword(text, r);
           if (kw) {
-            const off = await searchOfficialJa(kw, { limit: 120 }).catch(() => []);
-            if (n === seq.current && off.length) setList([...r, ...off]);
+            const year = yearOf(text);
+            const off = await searchOfficialJa(kw, { limit: 120, year }).catch(() => []);
+            // With a year typed, cards from that era come first whichever source they came from.
+            const all = [...r, ...off];
+            if (year) all.sort((a, b) => yearGap(a, year) - yearGap(b, year));
+            if (n === seq.current && off.length) setList(all);
           }
         }
       } catch (e) {
