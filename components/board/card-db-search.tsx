@@ -2,7 +2,7 @@
 // Search the Pokémon card database (TCGdex) by name, set code + number, in Japanese/English/Thai/Chinese.
 // Shows pictures, set, number, rarity and market prices; the caller decides what "use this card" does.
 import { useEffect, useRef, useState } from "react";
-import { CARD_LANGS, ERAS, cardDetail, searchCards, type CardLang, type DbCard, type DbCardDetail, type EraId } from "@/lib/carddb";
+import { CARD_LANGS, ERAS, cardDetail, officialKeyword, searchCards, searchOfficialJa, type CardLang, type DbCard, type DbCardDetail, type EraId } from "@/lib/carddb";
 
 const LANG_KEY = "bb.cardLang";
 
@@ -44,7 +44,18 @@ export function CardDbSearch({
     const t = setTimeout(async () => {
       try {
         const r = await searchCards(text, lang, 250);
-        if (n === seq.current) setList(r);
+        if (n === seq.current) {
+          setList(r);
+          setLoading(false);
+        }
+        // Japanese cards: also look on the official site (has promos and older sets the free database lacks).
+        if (lang === "ja") {
+          const kw = officialKeyword(text, r);
+          if (kw) {
+            const off = await searchOfficialJa(kw, { limit: 120 }).catch(() => []);
+            if (n === seq.current && off.length) setList([...r, ...off]);
+          }
+        }
       } catch (e) {
         if (n === seq.current) setErr((e as Error).message);
       } finally {
@@ -195,6 +206,7 @@ export function CardDbSearch({
                 <div className="num truncate text-[10px] text-muted">
                   {c.setId} {c.localId}
                   {c.secret && <span className="ml-1 rounded bg-gold/20 px-1 text-gold">หายาก</span>}
+                  {c.source === "official" && <span className="ml-1 rounded bg-sky-400/20 px-1 text-sky-300">ทางการ</span>}
                 </div>
                 <div className="truncate text-[9px] text-muted">{eraName(c.era)}</div>
               </div>
@@ -202,7 +214,7 @@ export function CardDbSearch({
           ))}
         </div>
       )}
-      <p className="text-[11px] text-muted">ข้อมูลและรูปจาก TCGdex · การ์ดญี่ปุ่นรุ่นเก่าที่ไม่มีรูป ระบบลองดึงจาก Limitless TCG ให้ · พิมพ์ชื่อไทยหรืออังกฤษแล้วเลือกการ์ดญี่ปุ่นได้</p>
+      <p className="text-[11px] text-muted">ข้อมูลและรูปจาก TCGdex และเว็บการ์ดทางการญี่ปุ่น (ป้าย “ทางการ”) · การ์ดญี่ปุ่นรุ่นเก่าที่ไม่มีรูป ระบบลองดึงจาก Limitless TCG ให้ · พิมพ์ชื่อไทยหรืออังกฤษแล้วเลือกการ์ดญี่ปุ่นได้</p>
     </div>
   );
 }

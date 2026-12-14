@@ -25,6 +25,8 @@ export type DbCard = {
   full: string | null;
   /** true when the picture comes from the fallback source and may not exist. */
   fallback?: boolean;
+  /** Where the card came from: TCGdex (default) or the official Japanese site (no number or prices). */
+  source?: "tcgdex" | "official";
   /** Which card era the set belongs to (see ERAS). */
   era: EraId;
   /** Numbered past the set's official count: SR / SAR / AR / UR / HR and other secret rares. */
@@ -56,7 +58,7 @@ const ERA_RANK: Record<EraId, number> = { mega: 9, sv: 8, swsh: 7, sm: 6, xy: 5,
 /** Years each era's cards came out (promos of an era can run a year past it). */
 const ERA_YEARS: Record<EraId, [number, number]> = {
   mega: [2025, 2099], sv: [2023, 2025], swsh: [2019, 2022], sm: [2016, 2019], xy: [2013, 2016],
-  bw: [2010, 2013], dp: [2006, 2010], old: [1996, 2006], other: [0, 9999],
+  bw: [2010, 2013], dp: [2006, 2010], old: [1996, 2006], other: [0, 0], // unknown sets: never "the right era"
 };
 /** Finer years for the old sets (one "vintage" era would cover ten years). */
 const OLD_YEARS: [RegExp, [number, number]][] = [
@@ -285,7 +287,44 @@ export async function searchCards(q: string, lang: CardLang, limit = 60, opts: {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Raw = any;
 
+/**
+ * Search the official Japanese card site (through our server) with a Japanese keyword.
+ * It has many cards the free database lacks (Japanese promos, BW/XY sets...), but no card numbers.
+ */
+export async function searchOfficialJa(keyword: string, opts: { year?: number | null; limit?: number } = {}): Promise<DbCard[]> {
+  const r = await fetch(`/api/card-db/jp-official?q=${encodeURIComponent(keyword)}`);
+  if (!r.ok) return [];
+  const list = (await r.json()) as { id: string; name: string; set: string; image: string }[];
+  if (!Array.isArray(list)) return [];
+  const cards: DbCard[] = list.map((c) => {
+    const era = eraOf(c.set, "ja");
+    return {
+      id: `pc-${c.id}`, lang: "ja", name: c.name, localId: "", setId: c.set, setName: "pokemon-card.com",
+      thumb: proxied(c.image), full: proxied(c.image), era, secret: false, order: setOrder(c.set, "ja"), source: "official",
+    };
+  });
+  const gap = (c: DbCard) => Math.min(yearGap(c, opts.year), 3);
+  return cards.sort((a, b) => gap(a) - gap(b) || b.order - a.order).slice(0, opts.limit ?? 60);
+}
+
+/**
+ * The Japanese keyword for the official site: the text itself when it is Japanese, otherwise the
+ * Pokémon's Japanese name taken from Japanese cards already found, plus the suffix typed (EX, GX, V...).
+ */
+export function officialKeyword(query: string, jaCards: DbCard[]): string | null {
+  const { name, suffix } = parseQuery(query.replace(/\b(19|20)\d{2}\b/g, " "));
+  if (scriptOf(name) === "ja") return name.replace(/\s+/g, "");
+  const base = jaCards
+    .filter((c) => c.lang === "ja" && c.source !== "official")
+    .map((c) => c.name.replace(SUFFIX, "").replace(/[\s&＆].*$/, "").trim())
+    .filter((n) => n && /[\u3040-\u30FF]/.test(n))
+    .sort((a, b) => a.length - b.length)[0];
+  if (!base) return null;
+  return base + (suffix && !/^(LV\.?X|BREAK|TAG TEAM|δ|◇|☆)$/i.test(suffix) ? suffix.toUpperCase() : "");
+}
+
 export async function cardDetail(card: DbCard): Promise<DbCardDetail> {
+  if (card.source === "official") return { ...card, setName: "เว็บการ์ดทางการญี่ปุ่น (pokemon-card.com)", prices: [] };
   const d: Raw = await get(`${API}/${card.lang}/cards/${encodeURIComponent(card.id)}`);
   const prices: { label: string; value: string }[] = [];
   const cm = d.pricing?.cardmarket;
