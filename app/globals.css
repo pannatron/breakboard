@@ -223,3 +223,24 @@ a.card:hover { transform: translateY(-3px); border-color: var(--color-gold); box
   .bg-depth { transform: none !important; }
 }
 @media print { .app-bg { display: none; } }
+
+/* Skeleton placeholders while card searches load: a soft sheen sweeping across. */
+.bb-skel {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--color-panel2), var(--color-panel));
+  border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent);
+  animation: bb-skel-breathe 1.6s ease-in-out infinite;
+}
+.bb-skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 224, 102, 0.13) 45%, rgba(255, 255, 255, 0.16) 50%, rgba(255, 224, 102, 0.13) 55%, transparent 80%);
+  animation: bb-skel-sheen 1.4s ease-in-out infinite;
+  animation-delay: inherit;
+}
+@keyframes bb-skel-sheen { to { transform: translateX(100%); } }
+@keyframes bb-skel-breathe { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .bb-skel, .bb-skel::after { animation: none; } }

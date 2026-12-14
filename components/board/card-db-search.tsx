@@ -155,10 +155,20 @@ export function CardDbSearch({
         </div>
       )}
 
-      {loading && list === null ? (
-        <p className="text-sm text-muted">กำลังค้นหา...</p>
+      {loading ? (
+        <div className="grid max-h-[50vh] grid-cols-3 gap-2 overflow-hidden pr-1 sm:grid-cols-5" aria-busy="true" aria-label="กำลังค้นหา...">
+          {Array.from({ length: 10 }, (_, k) => (
+            <div key={k} className="overflow-hidden rounded-lg border-2 border-line bg-panel">
+              <div className="bb-skel aspect-[5/7] w-full rounded-none border-0" style={{ animationDelay: `${(k % 5) * 110}ms` }} />
+              <div className="space-y-1 px-1.5 py-1.5">
+                <div className="bb-skel h-2.5 w-4/5 rounded" style={{ animationDelay: `${(k % 5) * 110}ms` }} />
+                <div className="bb-skel h-2 w-1/2 rounded" style={{ animationDelay: `${(k % 5) * 110}ms` }} />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : !shown.length ? (
-        <p className="text-sm text-muted">{loading ? "กำลังค้นหา..." : found.length ? "ไม่มีการ์ดตรงกับตัวกรอง ลองเลือก “ทุกยุค” หรือเอาติ๊กใบหายากออก" : q.trim() ? "ไม่พบการ์ด ลองชื่อภาษาอื่น เปลี่ยนภาษาการ์ด หรือพิมพ์รหัสชุด+เลข เช่น SV2a 25" : ""}</p>
+        <p className="text-sm text-muted">{found.length ? "ไม่มีการ์ดตรงกับตัวกรอง ลองเลือก “ทุกยุค” หรือเอาติ๊กใบหายากออก" : q.trim() ? "ไม่พบการ์ด ลองชื่อภาษาอื่น เปลี่ยนภาษาการ์ด หรือพิมพ์รหัสชุด+เลข เช่น SV2a 25" : ""}</p>
       ) : (
         <div className="grid max-h-[50vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-5">
           {shown.map((c) => (

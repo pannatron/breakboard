@@ -18,6 +18,7 @@ import { api, ErrorBox } from "@/components/ui";
 import type { BoardData } from "@/components/board/types";
 import { PrizePhoto } from "@/components/board/photo-picker";
 import { AddPrizeFromDb, AutoPhotos } from "@/components/board/card-db-dialogs";
+import { CropFromPhoto } from "@/components/board/crop-from-photo";
 import { PosterArt, type PosterData, type PosterItem } from "@/components/board/poster/poster-art";
 import { DEFAULT_SETTINGS, SIZES, THEMES, themeById, type PosterSettings, type SizeId } from "@/components/board/poster/themes";
 
@@ -31,7 +32,7 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
   const [size, setSize] = useState<SizeId>("post");
   const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
   const [busy, setBusy] = useState("");
-  const [dbDialog, setDbDialog] = useState<"auto" | "add" | null>(null);
+  const [dbDialog, setDbDialog] = useState<"auto" | "add" | "crop" | null>(null);
   const loaded = useRef(false);
   const router = useRouter();
 
@@ -335,6 +336,9 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                   🔎 หารูปการ์ดอัตโนมัติ ({data.prizes.filter((p) => !p.photo_id).length})
                 </button>
               )}
+              <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("crop")}>
+                ✂️ ตัดรูปจากรูปถ่ายรวม
+              </button>
               <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("add")}>
                 ＋ เพิ่มรางวัลจากฐานข้อมูลการ์ด
               </button>
@@ -408,6 +412,16 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
       </div>
       {dbDialog === "auto" && (
         <AutoPhotos prizes={data.prizes.filter((p) => !p.photo_id).map((p) => ({ id: p.id, name: p.name }))} onClose={() => setDbDialog(null)} onDone={load} />
+      )}
+      {dbDialog === "crop" && (
+        <CropFromPhoto
+          prizes={data.prizes}
+          onClose={() => setDbDialog(null)}
+          onDone={() => {
+            setDbDialog(null);
+            load();
+          }}
+        />
       )}
       {dbDialog === "add" && (
         <AddPrizeFromDb

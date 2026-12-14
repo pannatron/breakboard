@@ -53,6 +53,39 @@ function eraOf(setId: string, lang: CardLang): EraId {
   return "other";
 }
 const ERA_RANK: Record<EraId, number> = { mega: 9, sv: 8, swsh: 7, sm: 6, xy: 5, bw: 4, dp: 3, old: 1, other: 0 };
+/** Years each era's cards came out (promos of an era can run a year past it). */
+const ERA_YEARS: Record<EraId, [number, number]> = {
+  mega: [2025, 2099], sv: [2023, 2025], swsh: [2019, 2022], sm: [2016, 2019], xy: [2013, 2016],
+  bw: [2010, 2013], dp: [2006, 2010], old: [1996, 2006], other: [0, 9999],
+};
+/** Finer years for the old sets (one "vintage" era would cover ten years). */
+const OLD_YEARS: [RegExp, [number, number]][] = [
+  [/^PMCG|^base|^jumbo|^wp|^gym|^lc|^si1/, [1996, 2000]],
+  [/^neo|^VS|^web/, [1999, 2001]],
+  [/^E\d|^ecard|^sp$/, [2001, 2003]],
+  [/^ADV|^PCG|^ex|^np|^pop[1-5]|^tk-ex|^bog/, [2003, 2007]],
+];
+function yearsOf(c: Pick<DbCard, "era" | "setId">): [number, number] {
+  if (c.era === "old") for (const [re, y] of OLD_YEARS) if (re.test(c.setId)) return y;
+  return ERA_YEARS[c.era];
+}
+/** How far (in years) a card's set is from a given year: 0 when the year falls inside its era. */
+export function yearGap(c: Pick<DbCard, "era" | "setId">, year?: number | null) {
+  if (!year) return 0;
+  const [a, b] = yearsOf(c);
+  return year < a ? a - year : year > b ? year - b : 0;
+}
+/** The card number written in a shop's prize name ("... #002" → "2"). */
+export function numberOf(text: string): string | null {
+  const m = text.match(/#\s*0*(\d{1,3})\b/);
+  return m ? m[1] : null;
+}
+export const sameCardNumber = (c: DbCard, n?: string | null) => !!n && c.localId.replace(/^\D*0*/, "") === n;
+/** The year written in a shop's prize name ("CHARIZARD G LV.X 2009 #002" → 2009). */
+export function yearOf(text: string): number | null {
+  const m = text.match(/\b(199[6-9]|20[0-4]\d)\b/);
+  return m ? Number(m[1]) : null;
+}
 
 export type DbCardDetail = DbCard & {
   rarity?: string;
@@ -176,7 +209,11 @@ async function dexNumber(text: string, lang: CardLang): Promise<number | null> {
  * Search cards in one language. The text can be in Thai, English or Japanese: when it is in another
  * language, the Pokémon is looked up there first and its Pokédex number is used to find it in `lang`.
  */
-export async function searchCards(q: string, lang: CardLang, limit = 60): Promise<DbCard[]> {
+export async function searchCards(q: string, lang: CardLang, limit = 60, opts: { year?: number | null } = {}): Promise<DbCard[]> {
+  // A year in the text ("charizard 1999") ranks that era first instead of being searched as a name.
+  const typedYear = yearOf(q);
+  if (typedYear) q = q.replace(String(typedYear), " ").replace(/\s+/g, " ");
+  opts = { ...opts, year: opts.year ?? typedYear };
   const { code, number, name, suffix } = parseQuery(q);
   if (!q.trim()) return [];
   const names = await sets(lang);
@@ -201,7 +238,10 @@ export async function searchCards(q: string, lang: CardLang, limit = 60): Promis
   if (name && (!from || from === lang)) {
     // "ブラッキー ex" is stored as "ブラッキーex": try without spaces, then without the suffix (filtered below).
     const base = name.replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
-    for (const t of [...new Set([name, name.replace(/\s+/g, ""), base])].filter(Boolean)) {
+    // English cards write "Mew-EX" / "Mewtwo-GX" before 2017 and "Mew ex" after: try the era's spelling first.
+    const dashed = name.replace(/\s+(EX|GX)\b/gi, "-$1");
+    const old = !!opts.year && opts.year < 2017;
+    for (const t of [...new Set(old ? [dashed, name, name.replace(/\s+/g, ""), base] : [name, dashed, name.replace(/\s+/g, ""), base])].filter(Boolean)) {
       list = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(t)}&${page}`).catch(() => []);
       if (list.length) break;
     }
@@ -227,14 +267,18 @@ export async function searchCards(q: string, lang: CardLang, limit = 60): Promis
 
   if (suffix) {
     const sfx = suffix.toLowerCase().replace(".", "");
-    const withSfx = list.filter((b) => b.name.toLowerCase().replace(".", "").includes(sfx));
+    // "V" must not match "VSTAR"/"VMAX": the suffix has to end the word.
+    const re = new RegExp(`${sfx.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i");
+    const withSfx = list.filter((b) => re.test(b.name.toLowerCase().replace(".", "")));
     if (withSfx.length) list = withSfx;
   }
   const cards = list.map((b) => toCard(b, lang, names));
   // Exact number first, then newest sets first (secret rares first within a set).
+  // With a year: cards from that era first. Then the exact number, then newest sets (secret rares first).
+  const gap = (c: DbCard) => Math.min(yearGap(c, opts.year), 3);
   const score = (c: DbCard) => (sameNumber(c.localId, number) ? 0 : 1);
   return cards
-    .sort((a, b) => score(a) - score(b) || b.order - a.order || Number(b.secret) - Number(a.secret) || a.localId.localeCompare(b.localId))
+    .sort((a, b) => gap(a) - gap(b) || score(a) - score(b) || b.order - a.order || Number(b.secret) - Number(a.secret) || a.localId.localeCompare(b.localId))
     .slice(0, limit);
 }
 

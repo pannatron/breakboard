@@ -6,9 +6,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/components/ui";
 import { CardDbSearch } from "@/components/board/card-db-search";
-import { CARD_LANGS, cardImageData, cardLabel, searchCards, type CardLang, type DbCard, type DbCardDetail } from "@/lib/carddb";
+import { CARD_LANGS, cardImageData, cardLabel, numberOf, sameCardNumber, searchCards, yearGap, yearOf, type CardLang, type DbCard, type DbCardDetail } from "@/lib/carddb";
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -51,9 +51,28 @@ export function AutoPhotos({ prizes, onClose, onDone }: { prizes: { id: number; 
 
   const find = async (i: number, query: string, l: CardLang) => {
     setRows((r) => r.map((x, j) => (j === i ? { ...x, query, options: null, status: "กำลังค้น..." } : x)));
-    const opts = await searchCards(query, l, 8).catch(() => []);
-    const usable = opts.filter((o) => o.thumb);
-    setRows((r) => r.map((x, j) => (j === i ? { ...x, options: usable, pick: 0, use: usable.length > 0, status: usable.length ? "" : "ไม่พบ" } : x)));
+    // The year in the prize name ("... 2009 #002") puts cards of that era first.
+    const year = yearOf(prizes[i].name);
+    const num = numberOf(prizes[i].name);
+    const inEra = (o: DbCard) => yearGap(o, year) === 0;
+    let usable = (await searchCards(query, l, 12, { year }).catch(() => [] as DbCard[])).filter((o) => o.thumb);
+    // Older Japanese cards and promos are often missing from the Japanese database: look for the English printing.
+    if (l !== "en" && year && !usable.some(inEra)) {
+      const en = (await searchCards(query, "en", 8, { year }).catch(() => [] as DbCard[])).filter((o) => o.thumb && inEra(o));
+      usable = [...en, ...usable];
+    }
+    // Only tick it when the era and the card number both match; otherwise the shop decides.
+    const top = usable[0];
+    const match = !!top && (!year || inEra(top)) && (!num || sameCardNumber(top, num));
+    const sure = match && top.lang === l; // another language's printing: the shop confirms it
+    const status = !usable.length
+      ? "ไม่พบในฐานข้อมูล ใช้ ✂️ ตัดรูปจากรูปถ่ายรวม แทน"
+      : !match
+        ? "ไม่แน่ใจว่าตรงใบ (ปี/เลขไม่ตรง) กดรูปเล็กถ้าใช่ หรือใช้ ✂️ ตัดรูปจากรูปถ่ายรวม"
+        : !sure
+          ? "เจอแต่เวอร์ชันอังกฤษ ลายอาจต่างจากใบญี่ปุ่น กดรูปเล็กถ้าใช่"
+          : "";
+    setRows((r) => r.map((x, j) => (j === i ? { ...x, options: usable, pick: 0, use: sure, status } : x)));
   };
   useEffect(() => {
     let stop = false;
@@ -124,7 +143,11 @@ export function AutoPhotos({ prizes, onClose, onDone }: { prizes: { id: number; 
               {r.status && <span className="text-xs text-muted">{r.status}</span>}
             </div>
             {r.options === null ? (
-              <div className="mt-1 text-xs text-muted">กำลังค้น...</div>
+              <div className="mt-2 flex gap-1.5 overflow-hidden pb-1" aria-label="กำลังค้น...">
+                {Array.from({ length: 7 }, (_, k) => (
+                  <div key={k} className="bb-skel h-[110px] w-[68px] shrink-0 rounded-md" style={{ animationDelay: `${k * 90}ms` }} />
+                ))}
+              </div>
             ) : (
               r.options.length > 0 && (
                 <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
@@ -139,6 +162,7 @@ export function AutoPhotos({ prizes, onClose, onDone }: { prizes: { id: number; 
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={o.thumb!} alt={o.name} loading="lazy" className="h-24 w-[68px] bg-white object-contain" />
                       <div className="num w-[68px] truncate bg-panel px-1 text-[9px] text-muted">
+                        {o.lang !== lang && <b className="mr-0.5 text-gold">{o.lang.toUpperCase()}</b>}
                         {o.setId} {o.localId}
                       </div>
                     </button>
