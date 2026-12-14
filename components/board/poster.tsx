@@ -342,21 +342,12 @@ export async function renderPoster(s: PosterInput) {
 export function PosterButtons({ input, className }: { input: Omit<PosterInput, "live">; className?: string }) {
   const base = input.boardName.replace(/[^\p{L}\p{N} _-]+/gu, "").trim().replace(/\s+/g, "_");
   return (
-    <>
-      <ImageButton
-        className={className || "btn-ghost"}
-        label="🖼 โปสเตอร์ + สถานะ"
-        title="โปสเตอร์กระดาน (สถานะล่าสุด)"
-        name={`${base}_สถานะ.png`}
-        render={() => renderPoster({ ...input, live: true })}
-      />
-      <ImageButton
-        className={className || "btn-ghost"}
-        label="🖼 โปสเตอร์เปิดกระดาน"
-        title="โปสเตอร์เปิดกระดาน"
-        name={`${base}_โปสเตอร์.png`}
-        render={() => renderPoster({ ...input, live: false })}
-      />
-    </>
+    <ImageButton
+      className={className || "btn-ghost"}
+      label="🖼 เจนโปสเตอร์กระดาน"
+      title="โปสเตอร์กระดาน"
+      name={`${base}_โปสเตอร์.png`}
+      render={() => renderPoster({ ...input, live: false })}
+    />
   );
 }

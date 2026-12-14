@@ -2,10 +2,8 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
-  "🖼 โปสเตอร์ + สถานะ": "🖼 Poster + status",
-  "🖼 โปสเตอร์เปิดกระดาน": "🖼 Launch poster",
-  "โปสเตอร์กระดาน (สถานะล่าสุด)": "Board poster (latest status)",
-  "โปสเตอร์เปิดกระดาน": "Launch poster",
+  "🖼 เจนโปสเตอร์กระดาน": "🖼 Generate board poster",
+  "โปสเตอร์กระดาน": "Board poster",
   "เปลี่ยนรูปการ์ด": "Change card photo",
   "ใส่รูปการ์ด": "Add card photo",
   "รูปการ์ด:": "Card photo:",
