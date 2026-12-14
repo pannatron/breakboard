@@ -2,7 +2,7 @@
 // End-of-board summary for the shop, with each player's settlement and personal link.
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
-import { baht, fmt, pct, perRow, resolutionLabel } from "@/lib/calc";
+import { baht, fmt, pct, perRow, promoText, resolutionLabel } from "@/lib/calc";
 import { api, Badge, BalanceBadge, ErrorBox, Stat, thaiDate } from "@/components/ui";
 import { BoardSummaryButton } from "@/components/board/player-slip";
 import type { BoardData } from "@/components/board/types";
@@ -66,6 +66,7 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
             input={{
               boardName: board.name,
               pricePerSp: board.price_per_sp,
+              promo: promoText(board),
               totalSp: board.total_sp,
               status: board.status,
               stats,
@@ -87,6 +88,18 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
         <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
           {board.name} {board.status === "closed" ? <Badge>ปิดแล้ว</Badge> : <Badge tone="gold">ยังเปิดอยู่</Badge>}
         </h1>
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span className="num">{baht(board.price_per_sp)}/SP</span>
+          {promoText(board)
+            .split(" · ")
+            .filter(Boolean)
+            .map((t) => (
+              <Badge key={t} tone="gold">
+                {t}
+              </Badge>
+            ))}
+          {!promoText(board) && <span>· ไม่มีโปร</span>}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -125,11 +138,21 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
                   <Link href={`/players/${p.id}`} className="font-medium hover:text-gold">
                     {p.name}
                   </Link>
-                  <div className="num text-xs text-muted">เลข {p.numbers.map((n) => n.number).join(", ")}</div>
+                  <div className="num text-xs text-muted">
+                    {p.numbers.length ? `เลข ${p.numbers.map((n) => n.number).join(", ")}` : ""}
+                    {p.sp > p.numbers.length && <span className="text-gold">{p.numbers.length ? " · " : ""}รอคีย์เลข {p.sp - p.numbers.length} ซอง</span>}
+                  </div>
                   {p.hits.length > 0 && <div className="text-xs text-hit">โดน {p.hits.map((h) => h.prize_name).join(", ")}</div>}
                 </td>
                 <td className="num text-right">{p.sp}</td>
-                <td className="num text-right">{fmt(p.charges)}</td>
+                <td className="num text-right">
+                  {fmt(p.charges)}
+                  {(p.saved > 0 || p.discount > 0) && (
+                    <div className="text-xs text-good">
+                      {[p.saved > 0 ? `โปร −${fmt(p.saved)}` : "", p.discount > 0 ? `พิเศษ −${fmt(p.discount)}` : ""].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                </td>
                 <td className="num text-right text-good">{p.payouts ? `−${fmt(p.payouts)}` : "-"}</td>
                 <td className="num text-right">{p.paid ? fmt(p.paid) : "-"}</td>
                 <td className="text-right">

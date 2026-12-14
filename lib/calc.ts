@@ -424,3 +424,10 @@ export function turnPrice(
   }
   return { best, label };
 }
+
+/** One line naming the board's promotions, e.g. "3 SP DEAL 43,500 · 10 SP แรก 12,900/SP". */
+export function promoText(b: Pick<Board, "promos" | "early_sp" | "early_price" | "early_stack">) {
+  const parts = (b.promos || []).filter((p) => p.sp > 1 && p.price > 0).map((p) => `${p.label || `${p.sp} SP`} ${fmt(p.price)}`);
+  if (b.early_sp && b.early_price) parts.push(`${b.early_sp} SP แรก ${fmt(b.early_price)}/SP${b.early_stack ? " (ลดซ้อนได้)" : ""}`);
+  return parts.join(" · ");
+}

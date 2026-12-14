@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { readPlayerReportToken } from "@/lib/auth";
-import { fromSlot, perRow } from "@/lib/calc";
+import { fromSlot, perRow, promoText, type Board } from "@/lib/calc";
 import { boardLedger, loadBoard, playerSummary } from "@/lib/data";
 import { q1 } from "@/lib/db";
 import type { SlipInput } from "@/components/board/player-slip";
@@ -54,13 +54,13 @@ export default async function PublicPlayerReport({ params }: { params: Promise<{
   await Promise.all(
     boardIds.map(async (id) => {
       const [b, ledger] = await Promise.all([
-        q1<{ name: string; price_per_sp: number; buyback_amount: number }>(`SELECT name, price_per_sp, buyback_amount FROM boards WHERE id=$1`, [id]),
+        q1<Board>(`SELECT * FROM boards WHERE id=$1`, [id]),
         boardLedger(id),
       ]);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const me = ledger.players.find((p: any) => p.id === t.playerId);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      if (b && me) slips[id] = { boardName: b.name, pricePerSp: b.price_per_sp, buyback: b.buyback_amount, perRow: ledger.perRow, player: me as any };
+      if (b && me) slips[id] = { boardName: b.name, pricePerSp: b.price_per_sp, promo: promoText(b), buyback: b.buyback_amount, perRow: ledger.perRow, player: me as any };
     })
   ).catch(() => {});
   const updatedAt = new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit" });

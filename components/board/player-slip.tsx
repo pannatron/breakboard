@@ -26,6 +26,8 @@ const BODY = '"IBM Plex Sans Thai", "Kanit", sans-serif';
 export type SlipInput = {
   boardName: string;
   pricePerSp: number;
+  /** The board's promotions in one line (shown under the price). */
+  promo?: string;
   buyback: number;
   perRow: number;
   player: LedgerPlayer;
@@ -46,6 +48,23 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
   let t = text;
   while (t.length > 1 && ctx.measureText(t + "…").width > max) t = t.slice(0, -1);
   return t + "…";
+}
+
+/** A gold strip under the header naming the board's promotions; returns the new y. */
+function promoStrip(ctx: CanvasRenderingContext2D, promo: string | undefined, y: number, draw: boolean) {
+  if (!promo) return y;
+  const h = 64;
+  if (draw) {
+    ctx.fillStyle = "rgba(255,207,36,0.14)";
+    ctx.fillRect(0, y, W, h);
+    ctx.fillStyle = C.gold;
+    ctx.fillRect(0, y + h - 3, W, 3);
+    ctx.font = `700 28px ${BODY}`;
+    ctx.fillStyle = C.gold;
+    ctx.textAlign = "center";
+    ctx.fillText(fit(ctx, `โปร: ${promo}`, W - PAD * 2), W / 2, y + 42);
+  }
+  return y + h;
 }
 
 /** Lay out the slip; with draw=false it only measures the height. */
@@ -100,7 +119,9 @@ function layout(ctx: CanvasRenderingContext2D, s: SlipInput, draw: boolean) {
   text(fit(ctx, s.boardName, inner - 200), W / 2, 150, `800 ${size}px ${DISPLAY}`, C.white, "center");
   const today = new Date().toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric" });
   text(`${fmt(s.pricePerSp)} บาท / SP · ${today}`, W / 2, 205, `500 30px ${BODY}`, "rgba(255,255,255,0.8)", "center");
-  y = headH + 28 + 70;
+  y = headH + 28;
+  y = promoStrip(ctx, s.promo, y, draw);
+  y += 70;
 
   // Player
   text("ผู้เล่น", PAD, y, `500 30px ${BODY}`, C.muted);
@@ -365,6 +386,7 @@ export function ImageButton({
 export type BoardSummaryInput = {
   boardName: string;
   pricePerSp: number;
+  promo?: string;
   totalSp: number;
   status: string;
   stats: { soldSp: number; revenue: number; discounts: number; payouts: number; goodsOut: number; pnl: number };
@@ -416,7 +438,9 @@ function boardLayout(ctx: CanvasRenderingContext2D, s: BoardSummaryInput, draw: 
   text(fit(ctx, s.boardName, inner - 200), W / 2, 142, `800 ${size}px ${DISPLAY}`, C.white, "center");
   const now = new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   text(`${fmt(s.pricePerSp)} บาท / SP · ${s.status === "closed" ? "ปิดแล้ว" : "ยังเปิดอยู่"} · ${now}`, W / 2, 192, `500 28px ${BODY}`, "rgba(255,255,255,0.8)", "center");
-  let y = headH + 28 + 36;
+  let y = headH + 28;
+  y = promoStrip(ctx, s.promo, y, draw);
+  y += 36;
 
   // Stat tiles: 3 per row.
   const owedSum = s.players.filter((p) => p.owed > 0).reduce((a, p) => a + p.owed, 0);

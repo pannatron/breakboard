@@ -1,7 +1,7 @@
 "use client";
 // Credit settlement per player on this board: play first, pay later.
 import { useState } from "react";
-import { fmt, slotLabel } from "@/lib/calc";
+import { fmt, promoText, slotLabel } from "@/lib/calc";
 import { api, BalanceBadge, renamePlayerFlow, thaiDate } from "@/components/ui";
 import type { BoardData, LedgerPlayer } from "./types";
 import { SlipButton } from "./player-slip";
@@ -210,7 +210,7 @@ export function LedgerPanel({ data, reload }: { data: BoardData; reload: () => P
                     <SlipButton
                       className="btn-ghost py-1"
                       label="🖼 รูปสรุป"
-                      input={{ boardName: board.name, pricePerSp: board.price_per_sp, buyback: board.buyback_amount, perRow: ledger.perRow, player: p }}
+                      input={{ boardName: board.name, pricePerSp: board.price_per_sp, promo: promoText(board), buyback: board.buyback_amount, perRow: ledger.perRow, player: p }}
                     />
                   </div>
                   {ledger.payments.filter((x) => x.player_id === p.id).length > 0 && (
