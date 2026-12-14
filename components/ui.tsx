@@ -2,6 +2,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RiskLevel } from "@/lib/calc";
 
+let roleCache: Promise<"admin" | "staff" | null> | null = null;
+/** Who is signed in: "admin" (owner) or "staff". Staff can't use the poster tools yet. */
+export function useRole() {
+  const [role, setRole] = useState<"admin" | "staff" | null>(null);
+  useEffect(() => {
+    roleCache ||= api<{ role: "admin" | "staff" | null }>("/api/config").then((c) => c.role).catch(() => null);
+    roleCache.then(setRole);
+  }, []);
+  return { role, isAdmin: role === "admin" };
+}
+
 export async function api<T = unknown>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init || {};
   const res = await fetch(url, {

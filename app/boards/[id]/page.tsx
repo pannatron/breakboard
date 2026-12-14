@@ -3,7 +3,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { baht, fmt, pct, resolutionLabel } from "@/lib/calc";
-import { api, Badge, ErrorBox, HeatTag, RiskBadge, Stat } from "@/components/ui";
+import { api, Badge, ErrorBox, HeatTag, RiskBadge, Stat, useRole } from "@/components/ui";
 import { BoardSettings } from "@/components/board-settings";
 import { EntryGrid } from "@/components/board/entry-grid";
 import { LedgerPanel } from "@/components/board/ledger-panel";
@@ -28,6 +28,7 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
   }, []);
   const [closing, setClosing] = useState(false);
   const [dbDialog, setDbDialog] = useState<"auto" | "add" | null>(null);
+  const { isAdmin } = useRole();
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -128,9 +129,11 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
           <Link href={`/boards/${board.id}/report`} className={board.status === "open" ? "btn-ghost" : "btn-gold"}>
             {board.status === "open" ? "ดูสรุป" : "รายงานสรุปกระดาน"}
           </Link>
-          <Link href={`/boards/${board.id}/poster`} className="btn-ghost">
-            🎨 ทำกระดาน
-          </Link>
+          {isAdmin && (
+            <Link href={`/boards/${board.id}/poster`} className="btn-ghost">
+              🎨 ทำกระดาน
+            </Link>
+          )}
           <Link href={`/logs?board=${board.id}`} className="btn-ghost">
             Log
           </Link>
@@ -179,12 +182,12 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
               </span>
             </div>
             <div className="mb-3 flex flex-wrap gap-2">
-              {prizes.some((p) => !p.photo_id) && (
+              {isAdmin && prizes.some((p) => !p.photo_id) && (
                 <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("auto")}>
                   🔎 หารูปการ์ดอัตโนมัติ ({prizes.filter((p) => !p.photo_id).length})
                 </button>
               )}
-              {board.status === "open" && (
+              {isAdmin && board.status === "open" && (
                 <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("add")}>
                   ＋ เพิ่มรางวัลจากฐานข้อมูลการ์ด
                 </button>

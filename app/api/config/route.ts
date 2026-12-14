@@ -1,11 +1,15 @@
+import { cookies } from "next/headers";
 import { json } from "@/lib/api";
-import { authEnabled } from "@/lib/auth";
+import { SESSION_COOKIE, authEnabled, readSession } from "@/lib/auth";
 import { aiProvider } from "@/lib/extract";
 
 export async function GET() {
+  const who = authEnabled() ? await readSession((await cookies()).get(SESSION_COOKIE)?.value) : { role: "admin", name: "admin" };
   return json({
     ai: aiProvider(),
     auth: authEnabled(),
     db: process.env.DATABASE_URL || process.env.POSTGRES_URL ? "postgres" : "pglite",
+    role: who?.role ?? null,
+    user: who?.name ?? null,
   });
 }

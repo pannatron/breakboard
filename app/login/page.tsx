@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 
 function LoginForm() {
   const sp = useSearchParams();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -17,7 +18,7 @@ function LoginForm() {
         const res = await fetch("/api/login", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ password }),
+          body: JSON.stringify({ username, password }),
         });
         setBusy(false);
         if (res.ok) location.href = sp.get("next") || "/";
@@ -30,8 +31,12 @@ function LoginForm() {
       </div>
       <p className="text-sm text-muted">ระบบหลังบ้านร้านจุ่มการ์ด</p>
       <div>
+        <label className="label">ชื่อผู้ใช้</label>
+        <input className="field" autoFocus autoCapitalize="none" autoComplete="username" placeholder="เจ้าของร้านเว้นว่างได้" value={username} onChange={(e) => setUsername(e.target.value)} />
+      </div>
+      <div>
         <label className="label">รหัสผ่าน</label>
-        <input className="field" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input className="field" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </div>
       {error && <p className="text-sm text-hit">{error}</p>}
       <button className="btn-gold w-full" disabled={busy}>

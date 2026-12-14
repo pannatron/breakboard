@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { baht, currentMonth, pct, type Board, type BoardStats } from "@/lib/calc";
-import { api, Empty, ErrorBox, HeatTag, RiskBadge, Stat, thaiDate } from "@/components/ui";
+import { api, Empty, ErrorBox, HeatTag, RiskBadge, Stat, thaiDate, useRole } from "@/components/ui";
 
 type Item = { board: Board; stats: BoardStats };
 type Month = { totals: { revenue: number; pnl: number; sp: number; players: number; payouts: number; goods: number } };
@@ -13,6 +13,7 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [cfg, setCfg] = useState<{ ai: string | null; db: string; auth: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Item | null>(null);
+  const { isAdmin } = useRole();
 
   const loadBoards = () => api<Item[]>("/api/boards").then(setItems).catch((e) => setError(e.message));
   useEffect(() => {
@@ -33,10 +34,12 @@ export default function Dashboard() {
           <p className="text-sm text-muted">เลือกกระดานเพื่อบันทึกการจุ่ม หรือสร้างกระดานใหม่จากโปสเตอร์</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/boards/new?poster=1" className="btn-gold">
-            🎨 ทำโปสเตอร์
-          </Link>
-          <Link href="/boards/new" className="btn-ghost">
+          {isAdmin && (
+            <Link href="/boards/new?poster=1" className="btn-gold">
+              🎨 ทำโปสเตอร์
+            </Link>
+          )}
+          <Link href="/boards/new" className={isAdmin ? "btn-ghost" : "btn-gold"}>
             + สร้างกระดาน
           </Link>
         </div>
@@ -66,7 +69,7 @@ export default function Dashboard() {
         </Empty>
       )}
 
-      {drafts.length > 0 && (
+      {isAdmin && drafts.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-sm font-medium text-muted">โปสเตอร์ที่เตรียมไว้ (ยังไม่เปิดขาย)</h2>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
