@@ -14,6 +14,9 @@ type Report = {
   days: { day: string; sp: number; revenue: number }[];
 };
 
+/** Short label over a bar: 87,000 → 87k, 122,500 → 122.5k (full amount in the tooltip). */
+const shortBaht = (n: number) => (Math.abs(n) >= 1000 ? `${(n / 1000).toFixed(n % 1000 ? 1 : 0)}k` : fmt(n));
+
 export default function ReportsPage() {
   const [month, setMonth] = useState(currentMonth());
   const [r, setR] = useState<Report | null>(null);
@@ -59,11 +62,15 @@ export default function ReportsPage() {
 
           <section className="card p-4">
             <h2 className="mb-3 font-semibold">ยอดขายรายวัน</h2>
-            <div className="flex h-40 items-end gap-1">
+            <div className="flex h-48 items-end gap-1">
               {r.days.map((d) => (
-                <div key={d.day} className="group relative flex h-full flex-1 flex-col items-center justify-end" title={`${d.day}: ${fmt(d.revenue)} บาท · ${d.sp} SP`}>
-                  <div className="min-h-[2px] w-full max-w-8 rounded-t bg-gold/80 group-hover:bg-gold" style={{ height: `${(d.revenue / maxDay) * 100}%` }} />
+                <div key={d.day} className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end" title={`${d.day}: ${fmt(d.revenue)} บาท · ${d.sp} SP`}>
+                  {d.revenue > 0 && (
+                    <div className="num mb-1 whitespace-nowrap text-[11px] font-bold leading-none text-gold sm:text-xs">{r.days.length > 12 ? shortBaht(d.revenue) : fmt(d.revenue)}</div>
+                  )}
+                  <div className="min-h-[2px] w-full max-w-8 rounded-t bg-gold/80 group-hover:bg-gold" style={{ height: `${(d.revenue / maxDay) * 78}%` }} />
                   <div className="num mt-1 text-xs text-muted">{Number(d.day.slice(8))}</div>
+                  {d.sp > 0 && <div className="num text-[10px] leading-none text-muted">{d.sp} SP</div>}
                 </div>
               ))}
             </div>
