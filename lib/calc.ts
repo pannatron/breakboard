@@ -21,6 +21,8 @@ export type Board = {
   base_card_cost: number;
   promos: Promo[];
   notes?: string | null;
+  /** Poster settings (theme, prize order, POP...), saved from the poster page. */
+  poster?: Record<string, unknown> | null;
   created_at: string;
   closed_at?: string | null;
 };

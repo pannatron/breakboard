@@ -22,6 +22,8 @@ ALTER TABLE boards ADD COLUMN IF NOT EXISTS allow_repeat BOOLEAN NOT NULL DEFAUL
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS early_sp INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS early_price INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS early_stack BOOLEAN NOT NULL DEFAULT false;
+-- How the shop set up the board's poster (theme, order, POP...). See components/board/poster/themes.ts.
+ALTER TABLE boards ADD COLUMN IF NOT EXISTS poster JSONB;
 
 -- The shop's own card photos, searchable by name and reused across boards.
 CREATE TABLE IF NOT EXISTS card_photos (
@@ -30,7 +32,6 @@ CREATE TABLE IF NOT EXISTS card_photos (
   data TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE prizes ADD COLUMN IF NOT EXISTS photo_id INTEGER;
 
 CREATE TABLE IF NOT EXISTS prizes (
   id SERIAL PRIMARY KEY,
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS prizes (
   sort INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS prizes_board_number ON prizes(board_id, number) WHERE number IS NOT NULL;
+ALTER TABLE prizes ADD COLUMN IF NOT EXISTS photo_id INTEGER;
 
 CREATE TABLE IF NOT EXISTS players (
   id SERIAL PRIMARY KEY,

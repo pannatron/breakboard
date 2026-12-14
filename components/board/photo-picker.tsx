@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/components/ui";
+import { CardDbSearch } from "@/components/board/card-db-search";
+import { cardImageData, cardLabel, type DbCard } from "@/lib/carddb";
 
 /** Shrink a photo to at most 800px on its long side as JPEG, so the library stays small. */
 async function shrink(file: File, maxSide = 800): Promise<string> {
@@ -54,6 +56,7 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<"db" | "library">("library");
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -65,6 +68,14 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
+  // Nothing in the shop's library for this card yet: go straight to the card database.
+  const switched = useRef(false);
+  useEffect(() => {
+    if (list && !list.length && !switched.current && q === prizeName) {
+      switched.current = true;
+      setTab("db");
+    }
+  }, [list, q, prizeName]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -94,6 +105,19 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
     }
   };
 
+  const fromDb = async (c: DbCard) => {
+    setBusy("กำลังดึงรูปการ์ด...");
+    setErr("");
+    try {
+      const data = await cardImageData(c);
+      const r = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: cardLabel(c), data } });
+      await pick(r.id);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy("");
+    }
+  };
+
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/80 p-4" onClick={onClose}>
       <div className="card my-6 w-full max-w-2xl space-y-3 p-4" onClick={(e) => e.stopPropagation()}>
@@ -103,6 +127,25 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
             ✕
           </button>
         </div>
+        <div className="flex gap-1 rounded-lg bg-panel2 p-1 text-sm">
+          {(
+            [
+              ["library", "📁 คลังรูปของร้าน"],
+              ["db", "🔎 ค้นจากฐานข้อมูลการ์ด"],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} type="button" className={`flex-1 rounded-md px-3 py-1.5 ${tab === k ? "bg-gold font-semibold text-ink" : "text-muted hover:text-white"}`} onClick={() => setTab(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === "db" ? (
+          <>
+            <CardDbSearch initial={prizeName} busy={busy} pickLabel="ใส่รูปนี้ให้รางวัล" onPick={fromDb} />
+            {err && <p className="text-sm text-hit">{err}</p>}
+          </>
+        ) : (
+          <>
         <div className="flex flex-wrap gap-2">
           <input className="field min-w-[12rem] flex-1" placeholder="ค้นหาชื่อการ์ดในคลังรูปของร้าน" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
           <button className="btn-gold" disabled={!!busy} onClick={() => fileRef.current?.click()}>
@@ -148,6 +191,8 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
           </div>
         )}
         <p className="text-xs text-muted">คลังรูปการ์ดของร้าน: อัปโหลดครั้งเดียว ใช้ซ้ำได้ทุกกระดาน · รูปถูกย่อให้เล็กลงก่อนเก็บ</p>
+          </>
+        )}
       </div>
     </div>,
     document.body

@@ -11,10 +11,13 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
     "@electric-sql/pglite": "^0.6.2",
+    "@fontsource/fredoka": "^5.3.1",
+    "@fontsource/montserrat": "^5.3.1",
     "@google/genai": "^3.8.0",
     "@neondatabase/serverless": "^1.2.2",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
+    "html-to-image": "^1.11.13",
     "next": "^16.5.1",
     "papaparse": "^5.7.1",
     "react": "^19.3.1",

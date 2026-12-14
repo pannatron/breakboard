@@ -115,9 +115,17 @@ export async function createBoard(b: BoardInput) {
   return id;
 }
 
-export async function updateBoardSettings(id: number, patch: Partial<BoardInput> & { status?: "open" | "closed" }) {
+export async function updateBoardSettings(id: number, patch: Partial<BoardInput> & { status?: "open" | "closed"; poster?: Record<string, unknown> | null }) {
   const board = await q1(`SELECT * FROM boards WHERE id=$1`, [id]);
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
+  // Poster settings are saved on their own (often, while the shop tweaks the design): no audit entry.
+  if (patch.poster !== undefined) {
+    if (patch.poster !== null && (typeof patch.poster !== "object" || JSON.stringify(patch.poster).length > 20000)) throw new AppError("ข้อมูลโปสเตอร์ไม่ถูกต้อง");
+    await q(`UPDATE boards SET poster=$1::jsonb WHERE id=$2`, [patch.poster === null ? null : JSON.stringify(patch.poster), id]);
+    const { poster: _p, ...rest } = patch;
+    if (!Object.keys(rest).length) return;
+    patch = rest;
+  }
   const fields: string[] = [];
   const vals: unknown[] = [];
   const set = (col: string, v: unknown, cast = "") => {
@@ -181,18 +189,16 @@ async function checkPrizeNumber(boardId: number, number: number, exceptPrizeId: 
   if (drawn) throw new AppError(`เลข ${number} มีคนจับได้ไปแล้ว ตั้งเป็นเลขรางวัลไม่ได้`);
 }
 
-export async function addPrize(boardId: number, input: { number: number; name: string; value: number }) {
+export async function addPrize(boardId: number, input: { number: number; name: string; value: number; photo_id?: number | null }) {
   if (!input.name?.trim()) throw new AppError("ใส่ชื่อรางวัล");
   await checkPrizeNumber(boardId, Number(input.number), null);
   const sort = await q1(`SELECT COALESCE(MAX(sort),0)::int + 1 AS s FROM prizes WHERE board_id=$1`, [boardId]);
-  await q(`INSERT INTO prizes(board_id, number, name, value, is_last_one, sort) VALUES ($1,$2,$3,$4,false,$5)`, [
-    boardId,
-    Number(input.number),
-    input.name.trim(),
-    Math.round(Number(input.value) || 0),
-    sort!.s,
-  ]);
+  const row = await q1<{ id: number }>(
+    `INSERT INTO prizes(board_id, number, name, value, is_last_one, sort, photo_id) VALUES ($1,$2,$3,$4,false,$5,$6) RETURNING id`,
+    [boardId, Number(input.number), input.name.trim(), Math.round(Number(input.value) || 0), sort!.s, input.photo_id ? Number(input.photo_id) : null]
+  );
   await audit("prize.create", `เพิ่มรางวัลเลข ${input.number} "${input.name}"`, { boardId });
+  return row!.id;
 }
 
 export async function deletePrize(prizeId: number) {

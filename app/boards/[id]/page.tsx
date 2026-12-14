@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { baht, fmt, pct, promoText, resolutionLabel } from "@/lib/calc";
+import { baht, fmt, pct, resolutionLabel } from "@/lib/calc";
 import { api, Badge, ErrorBox, HeatTag, RiskBadge, Stat } from "@/components/ui";
 import { BoardSettings } from "@/components/board-settings";
 import { EntryGrid } from "@/components/board/entry-grid";
@@ -10,8 +10,8 @@ import { LedgerPanel } from "@/components/board/ledger-panel";
 import { NumbersReport } from "@/components/board/numbers-report";
 import { AdvisorPanel } from "@/components/board/advisor-panel";
 import type { BoardData } from "@/components/board/types";
-import { PosterButtons } from "@/components/board/poster";
 import { PrizePhoto } from "@/components/board/photo-picker";
+import { AddPrizeFromDb, AutoPhotos } from "@/components/board/card-db-dialogs";
 
 export default function BoardPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -27,6 +27,7 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
     }
   }, []);
   const [closing, setClosing] = useState(false);
+  const [dbDialog, setDbDialog] = useState<"auto" | "add" | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -108,28 +109,9 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
           <Link href={`/boards/${board.id}/report`} className={board.status === "open" ? "btn-ghost" : "btn-gold"}>
             {board.status === "open" ? "ดูสรุป" : "รายงานสรุปกระดาน"}
           </Link>
-          <PosterButtons
-            input={{
-              boardName: board.name,
-              pricePerSp: board.price_per_sp,
-              promo: promoText(board),
-              totalSp: board.total_sp,
-              soldSp: stats.soldSp,
-              closed: board.status === "closed",
-              prizes: prizes.map((p) => {
-                const d = live.find((x) => x.prize_id === p.id);
-                return {
-                  number: p.number,
-                  name: p.name,
-                  value: p.value,
-                  isLastOne: p.is_last_one,
-                  drawn: !!d,
-                  winner: d ? playerByTurn.get(d.turn_id) : undefined,
-                  photo: p.photo_id ? `/api/card-photos/${p.photo_id}` : null,
-                };
-              }),
-            }}
-          />
+          <Link href={`/boards/${board.id}/poster`} className="btn-ghost">
+            🎨 ทำกระดาน
+          </Link>
           <Link href={`/logs?board=${board.id}`} className="btn-ghost">
             Log
           </Link>
@@ -177,6 +159,18 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
                 เหลือ {stats.remainingPrizes.length}/{prizes.filter((p) => !p.is_last_one).length}
               </span>
             </div>
+            <div className="mb-3 flex flex-wrap gap-2">
+              {prizes.some((p) => !p.photo_id) && (
+                <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("auto")}>
+                  🔎 หารูปการ์ดอัตโนมัติ ({prizes.filter((p) => !p.photo_id).length})
+                </button>
+              )}
+              {board.status === "open" && (
+                <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => setDbDialog("add")}>
+                  ＋ เพิ่มรางวัลจากฐานข้อมูลการ์ด
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {prizes.map((p) => {
                 const d = live.find((x) => x.prize_id === p.id);
@@ -218,6 +212,25 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
       <NumbersReport data={data} />
 
       {showSettings && <BoardSettings data={data} onClose={() => setShowSettings(false)} onSaved={() => {}} reload={load} />}
+      {dbDialog === "auto" && (
+        <AutoPhotos
+          prizes={prizes.filter((p) => !p.photo_id).map((p) => ({ id: p.id, name: p.name }))}
+          onClose={() => setDbDialog(null)}
+          onDone={load}
+        />
+      )}
+      {dbDialog === "add" && (
+        <AddPrizeFromDb
+          boardId={board.id}
+          totalSp={board.total_sp}
+          usedNumbers={prizes.map((p) => p.number).filter((n): n is number => n != null)}
+          onClose={() => setDbDialog(null)}
+          onDone={() => {
+            setDbDialog(null);
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,240 @@
+// Pokémon card database search, used to put real card pictures (and names) on boards.
+// Source: TCGdex (https://tcgdex.dev), free, no key, with Japanese, English, Thai and Chinese cards.
+// Japanese cards that TCGdex has no picture for fall back to the Limitless TCG image CDN (through our proxy).
+// Runs in the browser: TCGdex allows cross-origin requests.
+
+export type CardLang = "ja" | "en" | "th" | "zh-tw" | "zh-cn";
+export const CARD_LANGS: { id: CardLang; name: string }[] = [
+  { id: "ja", name: "ญี่ปุ่น" },
+  { id: "en", name: "อังกฤษ" },
+  { id: "th", name: "ไทย" },
+  { id: "zh-tw", name: "จีนตัวเต็ม" },
+  { id: "zh-cn", name: "จีนตัวย่อ" },
+];
+
+export type DbCard = {
+  id: string;
+  lang: CardLang;
+  name: string;
+  localId: string;
+  setId: string;
+  setName?: string;
+  /** Picture to show in lists (small). */
+  thumb: string | null;
+  /** Picture to save (large). */
+  full: string | null;
+  /** true when the picture comes from the fallback source and may not exist. */
+  fallback?: boolean;
+};
+
+export type DbCardDetail = DbCard & {
+  rarity?: string;
+  illustrator?: string;
+  hp?: number;
+  dexId?: number[];
+  /** Market prices from TCGdex (Cardmarket in EUR, TCGplayer in USD), when known. */
+  prices: { label: string; value: string }[];
+};
+
+const API = "https://api.tcgdex.net/v2";
+const LIMITLESS = "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpc";
+
+type Brief = { id: string; localId: string; name: string; image?: string };
+
+async function get<T>(url: string): Promise<T> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`ค้นฐานข้อมูลการ์ดไม่สำเร็จ (${r.status})`);
+  return r.json() as Promise<T>;
+}
+
+const setNames = new Map<CardLang, Promise<Map<string, string>>>();
+/** Set id → set name for a language (loaded once per page). */
+function sets(lang: CardLang) {
+  if (!setNames.has(lang))
+    setNames.set(
+      lang,
+      get<{ id: string; name: string }[]>(`${API}/${lang}/sets`)
+        .then((l) => new Map(l.map((s) => [s.id, s.name])))
+        .catch(() => new Map())
+    );
+  return setNames.get(lang)!;
+}
+
+const setOf = (id: string) => id.slice(0, id.lastIndexOf("-"));
+
+/** Our own route that fetches pictures from the hosts we trust (for sites that block cross-origin use). */
+export const proxied = (url: string) => `/api/card-db/image?u=${encodeURIComponent(url)}`;
+
+function toCard(b: Brief, lang: CardLang, names: Map<string, string>): DbCard {
+  const setId = setOf(b.id);
+  let thumb: string | null = null, full: string | null = null, fallback = false;
+  if (b.image) {
+    thumb = `${b.image}/low.webp`;
+    full = `${b.image}/high.webp`;
+  } else if (lang === "ja" && /^\d+[a-z]?$/i.test(b.localId)) {
+    const n = String(Number(b.localId.replace(/\D/g, "")));
+    const u = `${LIMITLESS}/${setId}/${setId}_${n}_R_JP_LG.png`;
+    thumb = full = proxied(u);
+    fallback = true;
+  }
+  return { id: b.id, lang, name: b.name, localId: b.localId, setId, setName: names.get(setId), thumb, full, fallback };
+}
+
+/** Which language a search text is written in. */
+export function scriptOf(q: string): CardLang | "han" | null {
+  if (/[\u0E00-\u0E7F]/.test(q)) return "th";
+  if (/[\u3040-\u30FF]/.test(q)) return "ja";
+  if (/[\u4E00-\u9FFF]/.test(q)) return "han"; // kanji only: Japanese or Chinese
+  if (/[A-Za-z]/.test(q)) return "en";
+  return null;
+}
+
+const SUFFIX = /\b(VMAX|VSTAR|V-UNION|GX|EX|ex|V|LV\.?X|BREAK|TAG TEAM|δ|◇|☆)\b/i;
+
+function parseQuery(q: string) {
+  const text = q.trim();
+  // "SV4a 349", "sv04.5-234", "SM8b/98"
+  const code = text.match(/^([A-Za-z][A-Za-z0-9.]{1,9})\s*[-_ /]\s*0*(\d{1,3}[a-z]?)$/i);
+  // A card number in the text, e.g. "リザードン 349" or "Charizard 4/102"
+  const num = text.match(/(?:^|\s|#)0*(\d{1,3})(?:\s*\/\s*\d{1,3})?(?=\s|$)/);
+  const name = text.replace(/(?:^|\s|#)0*\d{1,3}(?:\s*\/\s*\d{1,3})?(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  const suffix = name.match(SUFFIX)?.[1];
+  return { code, number: num?.[1], name, suffix };
+}
+
+const sameNumber = (localId: string, n?: string) => !!n && localId.replace(/^0+/, "") === n.replace(/^0+/, "");
+
+/**
+ * The Pokédex number of the Pokémon named in `text` (written in `lang`). Shop names often carry extra
+ * words ("Team Japan Pikachu", "Mewtwo LV.42"), so the whole text is tried first, then each word.
+ */
+async function dexNumber(text: string, lang: CardLang): Promise<number | null> {
+  const clean = text
+    .replace(SUFFIX, " ")
+    .replace(/\bLV\.?\s*\d+\b/gi, " ")
+    .replace(/[^\p{L}\p{N}' &-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = clean.split(" ").filter((w) => w.length >= 3).sort((a, b) => b.length - a.length);
+  const tries = [...new Set([clean, ...words])].filter(Boolean).slice(0, 5);
+  for (const t of tries) {
+    const src = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(t)}&pagination:itemsPerPage=8`).catch(() => [] as Brief[]);
+    const lower = t.toLowerCase();
+    const order = [...src].sort((a, b) => Number(b.name.toLowerCase() === lower) - Number(a.name.toLowerCase() === lower));
+    for (const b of order.slice(0, 3)) {
+      const d = await get<{ dexId?: number[] }>(`${API}/${lang}/cards/${encodeURIComponent(b.id)}`).catch(() => ({}) as { dexId?: number[] });
+      if (d.dexId?.length) return d.dexId[0];
+    }
+  }
+  return null;
+}
+
+/**
+ * Search cards in one language. The text can be in Thai, English or Japanese: when it is in another
+ * language, the Pokémon is looked up there first and its Pokédex number is used to find it in `lang`.
+ */
+export async function searchCards(q: string, lang: CardLang, limit = 60): Promise<DbCard[]> {
+  const { code, number, name, suffix } = parseQuery(q);
+  if (!q.trim()) return [];
+  const names = await sets(lang);
+  const page = `pagination:itemsPerPage=${Math.min(250, Math.max(limit, 60))}`;
+
+  // Set code + number: one exact card.
+  if (code) {
+    const [, setId, n] = code;
+    const tries = [n, n.padStart(3, "0")];
+    for (const id of tries) {
+      const l = await get<Brief[]>(`${API}/${lang}/cards?set.id=eq:${encodeURIComponent(setId)}&localId=eq:${encodeURIComponent(id)}`).catch(() => []);
+      if (l.length) return l.map((b) => toCard(b, lang, names));
+    }
+    // Set ids differ in case between languages (SV4a / sv4a): try a looser match.
+    const l = await get<Brief[]>(`${API}/${lang}/cards?id=${encodeURIComponent(`${setId}-`)}&localId=${encodeURIComponent(n)}`).catch(() => []);
+    if (l.length) return l.map((b) => toCard(b, lang, names));
+  }
+
+  let list: Brief[] = [];
+  const script = scriptOf(name);
+  const from: CardLang | null = script === "han" ? (lang.startsWith("zh") ? lang : "ja") : script;
+  if (name && (!from || from === lang)) {
+    // "ブラッキー ex" is stored as "ブラッキーex": try without spaces, then without the suffix (filtered below).
+    const base = name.replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
+    for (const t of [...new Set([name, name.replace(/\s+/g, ""), base])].filter(Boolean)) {
+      list = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(t)}&${page}`).catch(() => []);
+      if (list.length) break;
+    }
+  } else if (name && from) {
+    // Different language: find the Pokémon in the language it was typed in, then by Pokédex number.
+    const dex = await dexNumber(name, from);
+    if (dex) list = await get<Brief[]>(`${API}/${lang}/cards?dexId=eq:${dex}&pagination:itemsPerPage=250`).catch(() => []);
+    // Trainers and items have no Pokédex number: try the text as is.
+    if (!list.length) list = await get<Brief[]>(`${API}/${lang}/cards?name=${encodeURIComponent(name)}&${page}`).catch(() => []);
+  } else if (number) {
+    list = await get<Brief[]>(`${API}/${lang}/cards?localId=eq:${number}&${page}`).catch(() => []);
+  }
+
+  if (suffix) {
+    const sfx = suffix.toLowerCase().replace(".", "");
+    const withSfx = list.filter((b) => b.name.toLowerCase().replace(".", "").includes(sfx));
+    if (withSfx.length) list = withSfx;
+  }
+  const cards = list.map((b) => toCard(b, lang, names));
+  // Exact number first, then cards with a real picture, newest sets first within those.
+  const score = (c: DbCard) => (sameNumber(c.localId, number) ? 0 : 2) + (c.thumb && !c.fallback ? 0 : c.thumb ? 0.5 : 1);
+  return cards
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => score(a.c) - score(b.c) || b.i - a.i)
+    .map((x) => x.c)
+    .slice(0, limit);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Raw = any;
+
+export async function cardDetail(card: DbCard): Promise<DbCardDetail> {
+  const d: Raw = await get(`${API}/${card.lang}/cards/${encodeURIComponent(card.id)}`);
+  const prices: { label: string; value: string }[] = [];
+  const cm = d.pricing?.cardmarket;
+  if (cm?.avg) prices.push({ label: "Cardmarket เฉลี่ย", value: `€${cm.avg}` });
+  if (cm?.trend) prices.push({ label: "Cardmarket แนวโน้ม", value: `€${cm.trend}` });
+  if (cm?.avg30) prices.push({ label: "Cardmarket 30 วัน", value: `€${cm.avg30}` });
+  const tp = d.pricing?.tcgplayer;
+  if (tp && typeof tp === "object")
+    for (const [k, v] of Object.entries(tp as Record<string, Raw>))
+      if (v && typeof v === "object" && v.marketPrice) prices.push({ label: `TCGplayer ${k}`, value: `$${v.marketPrice}` });
+  return {
+    ...card,
+    setName: d.set?.name || card.setName,
+    rarity: d.rarity && d.rarity !== "None" ? d.rarity : undefined,
+    illustrator: d.illustrator,
+    hp: d.hp,
+    dexId: d.dexId,
+    prices,
+  };
+}
+
+/** A tidy name for a card picked from the database, e.g. "リザードンex · シャイニートレジャーex 349". */
+export const cardLabel = (c: DbCard) => `${c.name} · ${c.setName || c.setId} ${c.localId}`;
+
+/** Load a card picture and shrink it to a JPEG data URL (max 800px), ready for the shop's photo library. */
+export async function cardImageData(c: DbCard, maxSide = 800): Promise<string> {
+  if (!c.full) throw new Error("การ์ดใบนี้ไม่มีรูปในฐานข้อมูล");
+  let blob: Blob | null = null;
+  for (const url of c.full.startsWith("/") ? [c.full] : [c.full, proxied(c.full)]) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) {
+        blob = await r.blob();
+        if (blob.type.startsWith("image/")) break;
+      }
+    } catch {}
+    blob = null;
+  }
+  if (!blob) throw new Error("โหลดรูปการ์ดไม่สำเร็จ");
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(bmp.width * scale);
+  cv.height = Math.round(bmp.height * scale);
+  cv.getContext("2d")!.drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv.toDataURL("image/jpeg", 0.86);
+}
