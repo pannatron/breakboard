@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/components/ui";
 import { CardDbSearch } from "@/components/board/card-db-search";
-import { cardImageData, cardLabel, type DbCard } from "@/lib/carddb";
+import { cardImageData, cardLabel, officialKeyword, searchCards, yearOf, type DbCard } from "@/lib/carddb";
+import { searchTextFor, shrinkImage, webImageSearchUrl, webQuery } from "@/components/board/card-db-dialogs";
 
 /** Shrink a photo to at most 800px on its long side as JPEG, so the library stays small. */
 async function shrink(file: File, maxSide = 800): Promise<string> {
@@ -57,6 +58,20 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"db" | "library">("library");
+  // The prize name cleaned for card search ("FA/MEW EX 1ST ED. 2013 #024" → "MEW EX #024 2013").
+  const year = yearOf(prizeName);
+  const dbQuery = `${searchTextFor(prizeName)}${year ? ` ${year}` : ""}`.trim();
+  // Words for a web image search: the Japanese name when we can find it, plus card number and year.
+  const [webQ, setWebQ] = useState(() => webQuery(prizeName, null));
+  useEffect(() => {
+    let live = true;
+    searchCards(searchTextFor(prizeName), "ja", 12, { year })
+      .then((found) => live && setWebQ(webQuery(prizeName, officialKeyword(searchTextFor(prizeName), found))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [prizeName, year]);
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -92,16 +107,30 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
       setBusy("");
     }
   };
-  const upload = async (f: File) => {
+  const upload = async (f: Blob) => {
+    if (!f.type.startsWith("image/")) return setErr("ไฟล์นี้ไม่ใช่รูป");
     setBusy("กำลังอัปโหลด...");
     setErr("");
     try {
-      const data = await shrink(f);
-      const r = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: prizeName || q || f.name, data } });
+      const data = f instanceof File ? await shrink(f) : await shrinkImage(f, 800);
+      const r = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: prizeName || q || "รูปการ์ด", data } });
       await pick(r.id);
     } catch (e) {
       setErr((e as Error).message);
       setBusy("");
+    }
+  };
+
+  const paste = async () => {
+    setErr("");
+    try {
+      for (const it of await navigator.clipboard.read()) {
+        const t = it.types.find((x) => x.startsWith("image/"));
+        if (t) return upload(await it.getType(t));
+      }
+      setErr("ในคลิปบอร์ดไม่มีรูป: คลิกขวาที่รูปในเว็บ → คัดลอกรูปภาพ แล้วกดวางอีกครั้ง");
+    } catch {
+      setErr("เบราว์เซอร์ไม่ให้อ่านคลิปบอร์ด: บันทึกรูปลงเครื่องแล้วกดอัปโหลดแทน");
     }
   };
 
@@ -127,6 +156,24 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
             ✕
           </button>
         </div>
+        {/* Always here, whichever tab: the shop's own picture or one found on the web. */}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <button type="button" className="btn-gold px-2.5 py-1 text-xs" disabled={!!busy} onClick={() => fileRef.current?.click()}>
+            ⬆ อัปโหลดรูปของร้าน
+          </button>
+          <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled={!!busy} onClick={paste}>
+            📋 วางรูปที่คัดลอก
+          </button>
+          <a className="btn-ghost px-2.5 py-1 text-xs" href={webImageSearchUrl(webQ)} target="_blank" rel="noopener noreferrer" title={webQ}>
+            🔍 ค้นรูปในเว็บ
+          </a>
+          {photoId && (
+            <button type="button" className="btn-ghost px-2.5 py-1 text-xs text-hit" disabled={!!busy} onClick={() => pick(null)}>
+              เอารูปออก
+            </button>
+          )}
+          <span className="text-muted">หาไม่เจอ: ค้นรูปในเว็บ → คลิกขวา “คัดลอกรูปภาพ” → กดวาง</span>
+        </div>
         <div className="flex gap-1 rounded-lg bg-panel2 p-1 text-sm">
           {(
             [
@@ -139,41 +186,33 @@ function Picker({ prizeId, prizeName, photoId, onClose, onPicked }: { prizeId: n
             </button>
           ))}
         </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) upload(f);
+            e.target.value = "";
+          }}
+        />
         {tab === "db" ? (
           <>
-            <CardDbSearch initial={prizeName} busy={busy} pickLabel="ใส่รูปนี้ให้รางวัล" onPick={fromDb} />
+            <CardDbSearch initial={dbQuery} busy={busy} pickLabel="ใส่รูปนี้ให้รางวัล" onPick={fromDb} />
             {err && <p className="text-sm text-hit">{err}</p>}
           </>
         ) : (
           <>
         <div className="flex flex-wrap gap-2">
           <input className="field min-w-[12rem] flex-1" placeholder="ค้นหาชื่อการ์ดในคลังรูปของร้าน" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-          <button className="btn-gold" disabled={!!busy} onClick={() => fileRef.current?.click()}>
-            + อัปโหลดรูปใหม่
-          </button>
-          {photoId && (
-            <button className="btn-ghost text-hit" disabled={!!busy} onClick={() => pick(null)}>
-              เอารูปออก
-            </button>
-          )}
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) upload(f);
-              e.target.value = "";
-            }}
-          />
         </div>
         {busy && <p className="text-sm text-gold">{busy}</p>}
         {err && <p className="text-sm text-hit">{err}</p>}
         {list === null ? (
           <p className="text-sm text-muted">กำลังค้นหา...</p>
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted">ยังไม่มีรูปที่ชื่อตรงกับ &quot;{q}&quot; ในคลัง กด &quot;อัปโหลดรูปใหม่&quot; ใช้รูปที่ร้านถ่ายเอง แล้วครั้งหน้าค้นเจอเลย</p>
+          <p className="text-sm text-muted">ยังไม่มีรูปที่ชื่อตรงกับ &quot;{q}&quot; ในคลัง กด &quot;⬆ อัปโหลดรูปของร้าน&quot; ด้านบน แล้วครั้งหน้าค้นเจอเลย</p>
         ) : (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             {list.map((p) => (

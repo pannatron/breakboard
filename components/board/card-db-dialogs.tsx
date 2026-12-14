@@ -31,7 +31,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
 }
 
 /** Words for a web image search of a card the databases don't have: Japanese name, card number, year. */
-function webQuery(prizeName: string, jaKeyword: string | null) {
+export function webQuery(prizeName: string, jaKeyword: string | null) {
   const num = numberOf(prizeName);
   const year = yearOf(prizeName);
   const name = jaKeyword || searchTextFor(prizeName).replace(/#\s*\d+/, "").trim();
@@ -40,7 +40,7 @@ function webQuery(prizeName: string, jaKeyword: string | null) {
 export const webImageSearchUrl = (q: string) => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`;
 
 /** A picture the shop picked or pasted, made small enough to store (longest side 900px, JPEG). */
-async function shrinkImage(blob: Blob, maxSide = 900) {
+export async function shrinkImage(blob: Blob, maxSide = 900) {
   const bmp = await createImageBitmap(blob);
   const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const cv = document.createElement("canvas");
