@@ -122,7 +122,7 @@ export function PosterWizard() {
 
   const lookFor = (key: number, it: Item) => {
     setItems((x) => x.map((y) => (y.key === key ? { ...y, found: undefined } : y)));
-    findPicture(it)
+    findPicture(it, it.crop?.data)
       .then((f) => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y))))
       .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
   };
@@ -143,7 +143,7 @@ export function PosterWizard() {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
-        const f = await findPicture(it).catch(() => null);
+        const f = await findPicture(it, it.crop?.data).catch(() => null);
         setItems((x) => x.map((y) => (y.key === it.key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y)));
       }
     };
@@ -698,6 +698,7 @@ function PicChooser({ item, onClose, onPick }: { item: Item; onClose: () => void
       {tab === "web" ? (
         <WebImageSearch
           initial={item.searchJa || item.name}
+          aiCheck={{ name: item.name, reference: item.crop?.data }}
           busy={busy}
           onPick={async (b) => onPick({ data: await shrinkImage(b), from: "picked", note: "เว็บ" })}
         />

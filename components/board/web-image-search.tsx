@@ -4,10 +4,12 @@
 import { useEffect, useState } from "react";
 import { webImageSearchUrl } from "@/components/board/card-db-dialogs";
 import { cardFit, trimCard, type Trimmed } from "@/lib/card-trim";
+import { judgePictures, type Verdict } from "@/lib/find-picture";
 
 type Hit = { title: string; page: string; source: string; thumb: string; image: string; w?: number; h?: number; fit?: "full" | "bg" | ""; small?: boolean };
 
-export function WebImageSearch({ initial, busy, onPick }: { initial: string; busy?: string; onPick: (b: Blob) => void }) {
+/** aiCheck: let the AI look at the results and mark the ones that are the same card as the shop's slab. */
+export function WebImageSearch({ initial, busy, onPick, aiCheck }: { initial: string; busy?: string; onPick: (b: Blob) => void; aiCheck?: { name: string; reference?: string } }) {
   const [q, setQ] = useState(initial);
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [enabled, setEnabled] = useState(true);
@@ -18,6 +20,8 @@ export function WebImageSearch({ initial, busy, onPick }: { initial: string; bus
   const [check, setCheck] = useState<(Trimmed & { url: string }) | null>(null);
   // Shape read from each preview once it loads, for results Brave sent without a size.
   const [seen, setSeen] = useState<Record<string, "full" | "bg">>({});
+  // AI verdicts by picture (thumb URL); null = checking, undefined = not asked.
+  const [ai, setAi] = useState<Record<string, Verdict> | null | undefined>(undefined);
 
   useEffect(() => setQ(initial), [initial]);
   useEffect(() => {
@@ -34,7 +38,17 @@ export function WebImageSearch({ initial, busy, onPick }: { initial: string; bus
       if (!j) return setErr("ค้นรูปในเว็บไม่สำเร็จ");
       setEnabled(j.enabled !== false);
       if (j.error) setErr(j.error);
-      setHits(j.results || []);
+      const rs: Hit[] = j.results || [];
+      setHits(rs);
+      if (aiCheck && rs.length) {
+        setAi(null);
+        const top = rs.slice(0, 14);
+        const v = await judgePictures(aiCheck.name, top, aiCheck.reference);
+        if (!live) return;
+        const m: Record<string, Verdict> = {};
+        (v || []).forEach((x) => top[x.candidate] && (m[top[x.candidate].thumb] = x));
+        setAi(v ? m : undefined);
+      }
     }, 500);
     return () => {
       live = false;
@@ -129,6 +143,8 @@ export function WebImageSearch({ initial, busy, onPick }: { initial: string; bus
       )}
       {err && <p className="text-sm text-hit">{err}</p>}
       {busy && <p className="text-sm text-gold">{busy}</p>}
+      {ai === null && <p className="text-sm text-gold">🤖 AI กำลังดูว่ารูปไหนเป็นใบเดียวกับ slab จริง…</p>}
+      {ai && <p className="text-xs text-muted">AI เรียงรูปที่ตรงกับการ์ดจริงขึ้นก่อน (ชี้ที่ป้ายเพื่อดูเหตุผล)</p>}
       {hits === null ? (
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" aria-busy="true">
           {Array.from({ length: 10 }, (_, k) => (
@@ -139,8 +155,16 @@ export function WebImageSearch({ initial, busy, onPick }: { initial: string; bus
         <p className="text-sm text-muted">ไม่เจอรูป ลองแก้คำค้น เช่น ใส่ชื่อชุดภาษาญี่ปุ่น หรือเลขแบบ 024/020</p>
       ) : (
         <div className="grid max-h-[50vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-5">
-          {hits.map((h, i) => {
+          {(ai
+            ? [...hits].sort((a, b) => {
+                const va = ai[a.thumb], vb = ai[b.thumb];
+                const s = (v?: Verdict) => (v ? (v.sameCard && v.fullCard ? 1000 : v.sameCard ? 500 : 0) + v.score : -1);
+                return s(vb) - s(va);
+              })
+            : hits
+          ).map((h, i) => {
             const fit = fitOf(h);
+            const v = ai ? ai[h.thumb] : undefined;
             const weak = fit === "bg" || h.small;
             return (
               <button
@@ -162,10 +186,19 @@ export function WebImageSearch({ initial, busy, onPick }: { initial: string; bus
                   }}
                   onError={(e) => ((e.currentTarget.closest("button") as HTMLElement).style.display = "none")}
                 />
-                {(fit || h.small) && (
-                  <span className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[9px] font-bold ${weak ? "bg-black/70 text-white" : "bg-emerald-600 text-white"}`}>
-                    {h.small ? "รูปเล็ก" : fit === "full" ? "✓ เต็มใบ" : "มีพื้นหลัง"}
+                {v ? (
+                  <span
+                    title={v.why}
+                    className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[9px] font-bold text-white ${v.sameCard && v.fullCard ? "bg-emerald-600" : v.sameCard ? "bg-amber-600" : "bg-black/75"}`}
+                  >
+                    {v.sameCard && v.fullCard ? "AI ✓ ใบเดียวกัน" : v.sameCard ? "AI: ใบเดียวกันแต่ไม่เต็มใบ" : "AI ✗ คนละใบ"}
                   </span>
+                ) : (
+                  (fit || h.small) && (
+                    <span className={`absolute left-1 top-1 rounded px-1 py-0.5 text-[9px] font-bold ${weak ? "bg-black/70 text-white" : "bg-emerald-600 text-white"}`}>
+                      {h.small ? "รูปเล็ก" : fit === "full" ? "✓ เต็มใบ" : "มีพื้นหลัง"}
+                    </span>
+                  )
                 )}
                 <div className="truncate px-1.5 py-1 text-[10px] text-muted">{h.source}</div>
               </button>

@@ -1,0 +1,93 @@
+// Let the AI look at candidate pictures from a web search, the way a person would, and say which
+// one shows the SAME card as the shop's real slab (same artwork, set mark and card number), as a
+// clean picture of the whole card. The crop of the shop's own slab photo is the reference, when there
+// is one. Admin only (all of /api/card-db/ is).
+import { geminiJson, imagePart, type Part } from "@/lib/gemini";
+import { safeFetchImage } from "@/lib/safe-fetch";
+
+export const maxDuration = 60;
+
+const SCHEMA = {
+  type: "object",
+  properties: {
+    ranking: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          candidate: { type: "number" },
+          same_card: { type: "boolean" },
+          full_card: { type: "boolean" },
+          score: { type: "number" },
+          why: { type: "string" },
+        },
+        required: ["candidate", "same_card", "full_card", "score"],
+      },
+    },
+  },
+  required: ["ranking"],
+};
+
+type Cand = { url: string; title?: string; source?: string };
+
+export async function POST(req: Request) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const body: any = await req.json().catch(() => null);
+  const name = String(body?.name || "").slice(0, 160);
+  const ref = body?.reference ? imagePart(body.reference) : null;
+  const cands: Cand[] = (Array.isArray(body?.candidates) ? body.candidates : []).slice(0, 14).map((c: Cand) => ({
+    url: String(c?.url || ""),
+    title: String(c?.title || "").slice(0, 120),
+    source: String(c?.source || "").slice(0, 60),
+  }));
+  if (!name || !cands.length) return Response.json({ error: "ไม่มีรูปให้ตรวจ" }, { status: 400 });
+
+  // The search's small previews are enough to judge; fetch them all at once.
+  const imgs = await Promise.all(
+    cands.map(async (c) => {
+      const r = await safeFetchImage(c.url, 8000);
+      const type = r.ok ? r.type.split(";")[0].trim() : "";
+      // Only picture types the AI reads; very large files are skipped (the previews are small).
+      if (!r.ok || r.buf.byteLength > 1_500_000 || !/^image\/(jpeg|png|webp|heic|heif)$/.test(type)) return null;
+      return { inlineData: { mimeType: type, data: Buffer.from(r.buf).toString("base64") } } as Part;
+    }),
+  );
+  const parts: Part[] = [];
+  if (ref) parts.push({ text: "REFERENCE: the shop's real card (cut from a photo of its PSA slab):" }, ref);
+  const shown: number[] = [];
+  imgs.forEach((p, i) => {
+    if (!p) return;
+    shown.push(i);
+    parts.push({ text: `Candidate ${i} (from ${cands[i].source}: ${cands[i].title}):` }, p);
+  });
+  if (!shown.length) return Response.json({ ranking: [] });
+  parts.push({
+    text: `The shop needs a clean picture of this exact card for a poster: "${name}".
+For every candidate, judge:
+- "same_card": true only if it is the SAME printing as ${ref ? "the REFERENCE" : "the card named above"}: same Pokémon and artwork, same set mark/symbol, same card number and language. A different artwork, an English or other-language printing of a Japanese card, a reprint with a different number or set, or a different variant (e.g. non-holo vs holo, regular vs full art) is NOT the same card.
+- "full_card": true only if the picture shows the whole card face, straight on, filling most of the picture: a scan or a clean flat photo. False for a slab photo with the label, a card on a table or in a hand, several cards, a cropped card, or a tiny/blurry picture.
+- "score": 0-100, how good it is as the poster picture (same_card and full_card matter most; then sharpness).
+- "why": a few words.
+Return every candidate number you were shown, best first.`,
+  });
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data } = await geminiJson(parts, SCHEMA, "pick-picture");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ranking = (Array.isArray((data as any)?.ranking) ? (data as any).ranking : [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((r: any) => Number.isInteger(r?.candidate) && shown.includes(r.candidate))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((r: any) => ({
+        candidate: r.candidate as number,
+        sameCard: !!r.same_card,
+        fullCard: !!r.full_card,
+        score: Math.max(0, Math.min(100, Number(r.score) || 0)),
+        why: String(r.why || "").slice(0, 120),
+      }))
+      .sort((a: { score: number }, b: { score: number }) => b.score - a.score);
+    return Response.json({ ranking, checked: shown.length });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 502 });
+  }
+}
