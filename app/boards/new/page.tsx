@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { PosterWizard } from "@/components/poster/poster-wizard";
 import { BoardForm, emptyDraft, validateDraft, type BoardDraftState } from "@/components/board-form";
 import { api, ErrorBox } from "@/components/ui";
 import { spreadNumbers } from "@/lib/calc";
@@ -32,8 +33,14 @@ export default function NewBoardPage() {
   // ?poster=1: start with the poster (a draft board) and open for sale later.
   const [poster, setPoster] = useState(false);
   const [spread, setSpread] = useState(true);
+  const [wizard, setWizard] = useState(false);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("poster") === "1") setPoster(true);
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("poster") === "1") {
+      setPoster(true);
+      // A new poster starts from the shop's real cards; ?classic=1 keeps reading an existing poster/table.
+      if (q.get("classic") !== "1") setWizard(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -121,6 +128,13 @@ export default function NewBoardPage() {
     { id: "table", label: "อัปโหลดตาราง", desc: "CSV / Excel หรือวางจาก Google Sheets" },
     { id: "manual", label: "กรอกเอง", desc: "พิมพ์ข้อมูลทั้งหมดเอง" },
   ];
+
+  if (wizard)
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PosterWizard />
+      </div>
+    );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">

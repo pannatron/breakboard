@@ -2,7 +2,8 @@
 // Gemini Flash returns a box per card (0-1000 scale) and reads the grading label to match it to a prize;
 // the shop's own words ("top row left to right is No.1-5") win over guesses. The shop checks the boxes
 // in the crop tool before anything is saved. Admin only (all of /api/card-db/ is).
-import { aiProvider, parseJsonLoose, pickGeminiModel } from "@/lib/extract";
+import { geminiJson, imagePart } from "@/lib/gemini";
+import { toBox } from "@/lib/box";
 
 export const maxDuration = 60;
 
@@ -48,63 +49,33 @@ Shop's note: ${hint.trim() || "(none)"}`;
 }
 
 export async function POST(req: Request) {
-  if (aiProvider() !== "gemini" || !process.env.GEMINI_API_KEY)
-    return Response.json({ error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์" }, { status: 400 });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const body: any = await req.json().catch(() => null);
-  const m = String(body?.image || "").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!m) return Response.json({ error: "รูปไม่ถูกต้อง" }, { status: 400 });
-  if (m[2].length > 8_000_000) return Response.json({ error: "รูปใหญ่เกินไป" }, { status: 413 });
+  const img = imagePart(body?.image);
+  if (!img) return Response.json({ error: "รูปไม่ถูกต้องหรือใหญ่เกินไป" }, { status: 400 });
   const prizes: PrizeIn[] = (Array.isArray(body.prizes) ? body.prizes : [])
     .slice(0, 120)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((p: any) => ({ key: String(p.key).slice(0, 12), label: String(p.label).slice(0, 20), name: String(p.name).slice(0, 120) }));
   const hint = String(body.hint || "").slice(0, 600);
-
-  const { GoogleGenAI } = await import("@google/genai");
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-  const model = process.env.GEMINI_LOCATE_MODEL || (await pickGeminiModel(ai, false));
-  const contents = [{ role: "user", parts: [{ inlineData: { mimeType: m[1], data: m[2] } }, { text: prompt(prizes, hint) }] }];
-  const base = { responseMimeType: "application/json", responseJsonSchema: SCHEMA, temperature: 0 };
-  let res;
-  // Boxes come out best with little thinking; older models don't take the setting.
-  for (const level of ["LOW", "DEFAULT"]) {
-    try {
-      const t0 = Date.now();
-      res = await ai.models.generateContent({
-        model,
-        contents,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
-      });
-      console.log(`[breakboard] locate ${model} thinking=${level} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      break;
-    } catch (e) {
-      console.log(`[breakboard] locate ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
-      if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e)))
-        return Response.json({ error: "AI หาการ์ดไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 502 });
-    }
-  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let raw: any;
+  let raw: any, model: string;
   try {
-    raw = parseJsonLoose(res?.text || "");
-  } catch {
-    return Response.json({ error: "AI ตอบกลับมาอ่านไม่ได้ ลองใหม่อีกครั้ง" }, { status: 502 });
+    ({ model, data: raw } = await geminiJson([img, { text: prompt(prizes, hint) }], SCHEMA, "locate"));
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 502 });
   }
   const keys = new Set(prizes.map((p) => p.key));
   const used = new Set<string>();
   const cards = (Array.isArray(raw?.cards) ? raw.cards : [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((c: any) => {
-      const b = (Array.isArray(c.box_2d) ? c.box_2d : []).map(Number);
-      if (b.length !== 4 || b.some((v: number) => !Number.isFinite(v))) return null;
-      const [y0, x0, y1, x1] = b.map((v: number) => Math.max(0, Math.min(1000, v)));
-      if (y1 - y0 < 15 || x1 - x0 < 10) return null;
+      const b = toBox(c.box_2d);
+      if (!b) return null;
       let prize = c.prize == null ? null : String(c.prize);
       if (prize && (!keys.has(prize) || used.has(prize))) prize = null;
       if (prize) used.add(prize);
-      return { box: [y0, x0, y1, x1], label: String(c.label_text || "").slice(0, 160), prize, sure: !!c.sure && !!prize };
+      return { box: b, label: String(c.label_text || "").slice(0, 160), prize, sure: !!c.sure && !!prize };
     })
     .filter(Boolean);
   return Response.json({ model, cards });

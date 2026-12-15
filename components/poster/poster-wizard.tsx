@@ -1,0 +1,482 @@
+"use client";
+// New poster, starting from what the shop actually has:
+// 1. photos of the real cards and/or a typed list, plus an optional note for the AI
+//    ("top row is No.37, 29, 99 · Mew 190,000 · Pikachu is the LAST ONE · 14,900/SP");
+// 2. check the list: names, prices, numbers, order. Every card gets a clean picture from the card
+//    database or the web; when none is found the shop is told, and the crop from their own photo
+//    is used instead;
+// 3. the poster studio.
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { api } from "@/components/ui";
+import { spreadNumbers } from "@/lib/calc";
+import { cropData } from "@/components/board/crop-from-photo";
+import { shrinkImage } from "@/components/board/card-db-dialogs";
+import { findPicture } from "@/lib/find-picture";
+
+type Pic = { data: string; from: "db" | "web" | "photo" | "upload"; note?: string };
+type Item = {
+  key: number;
+  name: string;
+  value: number | null;
+  number: number | null;
+  last: boolean;
+  searchJa: string;
+  searchEn: string;
+  cardNumber: string;
+  year: number | null;
+  cardLang: string;
+  found?: Pic | null; // undefined = still looking, null = nothing found
+  crop?: Pic; // the card cut from the shop's own photo
+  use: "found" | "crop" | "upload";
+  upload?: Pic;
+};
+type Settings = { price_per_sp: number | null; total_sp: number | null; buyback: number | null; deal_sp: number | null; deal_price: number | null };
+
+let nextKey = 1;
+const fmtN = (n: number | null) => (n == null ? "" : n.toLocaleString());
+const parseN = (s: string) => {
+  const d = s.replace(/[^\d]/g, "");
+  return d ? Number(d) : null;
+};
+
+function picOf(it: Item): Pic | undefined {
+  if (it.use === "upload" && it.upload) return it.upload;
+  if (it.use === "crop" && it.crop) return it.crop;
+  return it.found || it.crop || it.upload || undefined;
+}
+
+export function PosterWizard() {
+  const router = useRouter();
+  const [step, setStep] = useState<1 | 2>(1);
+  const [photos, setPhotos] = useState<{ url: string; name: string }[]>([]);
+  const imgs = useRef<(HTMLImageElement | null)[]>([]);
+  const [list, setList] = useState("");
+  const [note, setNote] = useState("");
+  const [items, setItems] = useState<Item[]>([]);
+  const [st, setSt] = useState<Settings>({ price_per_sp: null, total_sp: 100, buyback: null, deal_sp: null, deal_price: null });
+  const [name, setName] = useState("POKEMON HITS PSA 10");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+
+  useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), [photos]);
+
+  // Last poster's prices as a starting point.
+  useEffect(() => {
+    api<{ board: { price_per_sp: number; total_sp: number; buyback_amount: number; promos: { sp: number; price: number }[] } }[] | { boards?: unknown[] }>(`/api/boards`)
+      .then((r) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const arr: any[] = Array.isArray(r) ? r : ((r as any).boards as any[]) || [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const b: any = arr.map((x) => x.board || x).sort((a, c) => (c.id || 0) - (a.id || 0))[0];
+        if (!b) return;
+        const deal = (b.promos || []).filter((p: { sp: number; price: number }) => p.sp > 1 && p.price > 0)[0];
+        setSt((s) => ({
+          price_per_sp: s.price_per_sp ?? b.price_per_sp ?? null,
+          total_sp: b.total_sp || s.total_sp,
+          buyback: s.buyback ?? b.buyback_amount ?? null,
+          deal_sp: s.deal_sp ?? deal?.sp ?? null,
+          deal_price: s.deal_price ?? deal?.price ?? null,
+        }));
+      })
+      .catch(() => {});
+  }, []);
+
+  const addPhotos = (files: FileList | File[] | null) => {
+    const fs = [...(files || [])].filter((f) => f.type.startsWith("image/"));
+    setPhotos((p) => [...p, ...fs.map((f) => ({ url: URL.createObjectURL(f), name: f.name }))].slice(0, 4));
+  };
+  useEffect(() => {
+    if (step !== 1) return;
+    const paste = (e: ClipboardEvent) => {
+      const fs = [...(e.clipboardData?.files || [])];
+      if (fs.length) addPhotos(fs);
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [step]);
+
+  const lookFor = (key: number, it: Item) => {
+    setItems((x) => x.map((y) => (y.key === key ? { ...y, found: undefined } : y)));
+    findPicture(it)
+      .then((f) => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y))))
+      .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
+  };
+
+  const plan = async () => {
+    setErr("");
+    setBusy("🤖 AI กำลังดูการ์ดและจัดรายการ... (ราว 15-40 วินาที)");
+    try {
+      // A smaller copy of each photo is plenty for finding slabs and reading labels.
+      const small = photos.map((_, i) => {
+        const im = imgs.current[i]!;
+        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+        const cv = document.createElement("canvas");
+        cv.width = Math.round(im.naturalWidth * k);
+        cv.height = Math.round(im.naturalHeight * k);
+        cv.getContext("2d")!.drawImage(im, 0, 0, cv.width, cv.height);
+        return cv.toDataURL("image/jpeg", 0.88);
+      });
+      const r = await api<{
+        settings: Settings;
+        cards: { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean }[];
+      }>(`/api/card-db/poster-plan`, { method: "POST", json: { photos: small, list, note } });
+      if (!r.cards.length) throw new Error("AI ไม่เจอการ์ด ลองรูปที่ชัดกว่านี้ หรือพิมพ์รายการเอง");
+      const its: Item[] = r.cards.map((c) => {
+        let crop: Pic | undefined;
+        const im = c.photo != null ? imgs.current[c.photo] : null;
+        if (im && c.box) {
+          const [y0, x0, y1, x1] = c.box;
+          const W = im.naturalWidth, H = im.naturalHeight;
+          crop = { data: cropData(im, { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H }, true), from: "photo" };
+        }
+        return { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
+      });
+      setItems(its);
+      const s = r.settings;
+      setSt((o) => ({
+        price_per_sp: s.price_per_sp ?? o.price_per_sp,
+        total_sp: s.total_sp ?? o.total_sp,
+        buyback: s.buyback ?? o.buyback,
+        deal_sp: s.deal_sp ?? o.deal_sp,
+        deal_price: s.deal_price ?? o.deal_price,
+      }));
+      setName(`POKEMON ${its.filter((i) => !i.last).length} HITS PSA 10`);
+      setStep(2);
+      // Look for every card's picture, three at a time.
+      const queue = [...its];
+      const worker = async () => {
+        while (queue.length) {
+          const it = queue.shift()!;
+          const f = await findPicture(it).catch(() => null);
+          setItems((x) => x.map((y) => (y.key === it.key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y)));
+        }
+      };
+      Promise.all([worker(), worker(), worker()]);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy("");
+  };
+
+  const set = (key: number, patch: Partial<Item>) => setItems((x) => x.map((y) => (y.key === key ? { ...y, ...patch } : y)));
+  const move = (key: number, d: -1 | 1) =>
+    setItems((x) => {
+      const i = x.findIndex((y) => y.key === key);
+      const j = i + d;
+      if (j < 0 || j >= x.length) return x;
+      const n = [...x];
+      [n[i], n[j]] = [n[j], n[i]];
+      return n;
+    });
+  const setLast = (key: number, on: boolean) => setItems((x) => x.map((y) => ({ ...y, last: y.key === key ? on : on ? false : y.last, number: y.key === key && on ? null : y.number })));
+  const sortByValue = () => setItems((x) => [...x].sort((a, b) => Number(a.last) - Number(b.last) || (b.value || 0) - (a.value || 0)));
+  const fillNumbers = () => {
+    const total = st.total_sp || 100;
+    const used = new Set(items.filter((i) => !i.last && i.number).map((i) => i.number!));
+    const need = items.filter((i) => !i.last && !i.number);
+    const free = spreadNumbers(need.length, total).map((n) => {
+      // Step to the nearest free number when the spread lands on one the shop already chose.
+      for (let d = 0; d < total; d++) for (const c of [n + d, n - d]) if (c >= 1 && c <= total && !used.has(c)) return used.add(c), c;
+      return n;
+    });
+    let k = 0;
+    setItems((x) => x.map((y) => (!y.last && !y.number ? { ...y, number: free[k++] } : y)));
+  };
+  const upload = async (key: number, f?: File | null) => {
+    if (!f || !f.type.startsWith("image/")) return;
+    set(key, { upload: { data: await shrinkImage(f), from: "upload" }, use: "upload" });
+  };
+
+  // Checks before the poster is made.
+  const regular = items.filter((i) => !i.last);
+  const nums = regular.map((i) => i.number).filter((n): n is number => !!n);
+  const dupes = nums.filter((n, i) => nums.indexOf(n) !== i);
+  const total = st.total_sp || 0;
+  const problems: string[] = [];
+  if (!items.length) problems.push("ยังไม่มีการ์ด");
+  if (items.some((i) => !i.name.trim())) problems.push("มีการ์ดที่ยังไม่มีชื่อ");
+  if (regular.some((i) => !i.number)) problems.push(`ยังไม่มีเลขรางวัล ${regular.filter((i) => !i.number).length} ใบ (กด 🎲 สุ่มเลขที่ว่าง)`);
+  if (dupes.length) problems.push(`เลขรางวัลซ้ำ: ${[...new Set(dupes)].join(", ")}`);
+  if (nums.some((n) => n > total)) problems.push(`มีเลขรางวัลเกินจำนวน SP (${total})`);
+  if (!st.price_per_sp) problems.push("ยังไม่ได้ใส่ราคา/SP");
+  const warnings: string[] = [];
+  const noPrice = items.filter((i) => !i.value);
+  if (noPrice.length) warnings.push(`ยังไม่มีราคา ${noPrice.length} ใบ: ${noPrice.map((i) => i.name).join(", ")}`);
+  const notFound = items.filter((i) => i.found === null);
+  if (notFound.length) warnings.push(`หารูปการ์ดไม่เจอ ${notFound.length} ใบ: ${notFound.map((i) => i.name).join(", ")}${notFound.some((i) => i.crop) ? " (ใช้รูปถ่ายจริงแทน)" : ""}`);
+  const looking = items.filter((i) => i.found === undefined).length;
+
+  const create = async () => {
+    setErr("");
+    setBusy("กำลังสร้างโปสเตอร์...");
+    try {
+      const body = {
+        name: name.trim() || "POKEMON HITS",
+        price_per_sp: st.price_per_sp || 0,
+        total_sp: total,
+        buyback_amount: st.buyback || 0,
+        sellback_pct: 0,
+        base_card_cost: 0,
+        promos: st.deal_sp && st.deal_price && st.deal_sp > 1 ? [{ sp: st.deal_sp, price: st.deal_price, label: `${st.deal_sp} SP DEAL` }] : [],
+        status: "draft",
+        source: { mode: "poster-wizard" },
+        prizes: items.map((i) => ({ number: i.last ? null : i.number, name: i.name.trim(), value: i.value || 0, is_last_one: i.last })),
+      };
+      const { id } = await api<{ id: number }>(`/api/boards`, { method: "POST", json: body });
+      const d = await api<{ prizes: { id: number; number: number | null; is_last_one: boolean }[] }>(`/api/boards/${id}`);
+      let n = 0;
+      const withPic = items.filter((i) => picOf(i));
+      for (const it of withPic) {
+        setBusy(`กำลังใส่รูปการ์ด ${++n}/${withPic.length}`);
+        const p = d.prizes.find((x) => (it.last ? x.is_last_one : x.number === it.number));
+        if (!p) continue;
+        const ph = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: it.name, data: picOf(it)!.data } });
+        await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { photo_id: ph.id } });
+      }
+      router.push(`/boards/${id}/poster`);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy("");
+    }
+  };
+
+  if (step === 1)
+    return (
+      <div className="space-y-5">
+        <div>
+          <h1 className="text-2xl font-bold">ทำโปสเตอร์ใหม่</h1>
+          <p className="text-sm text-muted">ใส่รูปการ์ดจริงที่ถ่ายไว้ หรือพิมพ์รายการการ์ด (ใช้ทั้งสองอย่างได้) แล้วให้ AI จัดรายการให้ เดี๋ยวค่อยตรวจและแก้ในขั้นต่อไป</p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="card space-y-3 p-4">
+            <div className="font-semibold">📸 รูปการ์ดจริง</div>
+            <label
+              className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-line p-6 text-center text-sm hover:border-gold"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                addPhotos(e.dataTransfer.files);
+              }}
+            >
+              <span className="text-2xl">📷</span>
+              <span>ลากรูปมาวาง คลิกเลือก หรือกด Ctrl/⌘+V (ได้ถึง 4 รูป)</span>
+              <span className="text-xs text-muted">ถ่ายตรงๆ ให้เห็นป้าย PSA ชัด ไม่สะท้อนแสง · ไฟล์จากกล้องคมที่สุด</span>
+              <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
+            </label>
+            {!!photos.length && (
+              <div className="flex flex-wrap gap-2">
+                {photos.map((p, i) => (
+                  <div key={p.url} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      ref={(el) => {
+                        imgs.current[i] = el;
+                      }}
+                      src={p.url}
+                      alt=""
+                      className="h-28 w-auto rounded-lg border border-line object-contain"
+                    />
+                    <button
+                      type="button"
+                      className="absolute right-1 top-1 rounded-full bg-black/70 px-1.5 text-xs text-white"
+                      onClick={() => setPhotos((x) => x.filter((_, j) => j !== i))}
+                      aria-label="เอารูปออก"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="card space-y-3 p-4">
+            <div className="font-semibold">⌨️ พิมพ์รายการการ์ด (ไม่บังคับ)</div>
+            <textarea
+              className="field min-h-[9rem] w-full text-sm"
+              value={list}
+              onChange={(e) => setList(e.target.value)}
+              placeholder={"วางลิสต์ที่จดไว้ได้เลย เช่น\nมิว ex 024/020 1st ed 190,000\nลิซาร์ดอน G LV.X 002 130,000\nปิกาจู ทีมญี่ปุ่น 050/XY-P (last one) 130,000"}
+            />
+          </div>
+        </div>
+        <div className="card space-y-2 p-4">
+          <div className="font-semibold">💬 บอก AI (ไม่บังคับ)</div>
+          <textarea
+            className="field min-h-[4.5rem] w-full text-sm"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="เช่น แถวบนซ้ายไปขวาเบอร์ 37, 29, 99 · มิวราคา 190,000 · ปิกาจูทีมญี่ปุ่นเป็น Last One · 14,900/SP 100 SP ดีล 3 SP 43,500 Buyback 1,000"
+          />
+          <p className="text-xs text-muted">AI ใช้เลขรางวัลและราคาตามที่บอกเท่านั้น ไม่เดาราคาเอง ส่วนที่ไม่ได้บอกจะเว้นว่างให้กรอกในขั้นต่อไป</p>
+        </div>
+        {err && <p className="text-sm text-hit">{err}</p>}
+        {busy && <p className="text-sm text-gold">{busy}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn-gold" disabled={!!busy || (!photos.length && !list.trim())} onClick={plan}>
+            🤖 ให้ AI จัดรายการ →
+          </button>
+          <button
+            className="btn-ghost"
+            disabled={!!busy}
+            onClick={() => {
+              setItems([{ key: nextKey++, name: "", value: null, number: null, last: false, searchJa: "", searchEn: "", cardNumber: "", year: null, cardLang: "ja", found: null, use: "found" }]);
+              setStep(2);
+            }}
+          >
+            ข้าม AI กรอกเองทั้งหมด
+          </button>
+          <Link href="/boards/new?poster=1&classic=1" className="ml-auto text-xs text-muted hover:text-gold">
+            มีโปสเตอร์หรือตารางอยู่แล้ว? ใช้แบบอ่านโปสเตอร์/ตาราง
+          </Link>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">ตรวจรายการการ์ด</h1>
+          <p className="text-sm text-muted">แก้ชื่อ ราคา เลขรางวัล และลำดับได้เลย ลำดับนี้คือลำดับบนโปสเตอร์ (บนสุด = ใบเด่นอันดับ 1)</p>
+        </div>
+        <button className="btn-ghost text-xs" onClick={() => setStep(1)} disabled={!!busy}>
+          ← กลับไปแก้รูป/ข้อความ
+        </button>
+      </div>
+
+      <div className="card grid gap-3 p-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
+        <label className="space-y-1 sm:col-span-3 lg:col-span-1">
+          <span className="text-xs text-muted">ชื่อกระดาน</span>
+          <input className="field w-full" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        {(
+          [
+            ["price_per_sp", "ราคา/SP"],
+            ["total_sp", "จำนวน SP"],
+            ["buyback", "Buyback"],
+            ["deal_sp", "ดีล (SP)"],
+            ["deal_price", "ราคาดีล"],
+          ] as const
+        ).map(([k, label]) => (
+          <label key={k} className="space-y-1">
+            <span className="text-xs text-muted">{label}</span>
+            <input className="field num w-full" inputMode="numeric" value={fmtN(st[k])} placeholder={k.startsWith("deal") ? "ไม่มี" : ""} onChange={(e) => setSt((s) => ({ ...s, [k]: parseN(e.target.value) }))} />
+          </label>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn-ghost px-2.5 py-1 text-xs" onClick={sortByValue}>
+          เรียงตามราคา
+        </button>
+        <button className="btn-ghost px-2.5 py-1 text-xs" onClick={fillNumbers} disabled={!regular.some((i) => !i.number)}>
+          🎲 สุ่มเลขที่ว่าง
+        </button>
+        <button
+          className="btn-ghost px-2.5 py-1 text-xs"
+          onClick={() => setItems((x) => [...x, { key: nextKey++, name: "", value: null, number: null, last: false, searchJa: "", searchEn: "", cardNumber: "", year: null, cardLang: "ja", found: null, use: "found" }])}
+        >
+          ＋ เพิ่มการ์ด
+        </button>
+        {looking > 0 && <span className="text-xs text-gold">กำลังหารูปการ์ด... เหลือ {looking} ใบ</span>}
+      </div>
+
+      <div className="space-y-2">
+        {items.map((it, i) => {
+          const pic = picOf(it);
+          return (
+            <div key={it.key} className={`card flex flex-wrap items-center gap-3 p-2.5 ${it.last ? "border-gold/70 bg-gold/5" : ""}`}>
+              <div className="flex flex-col items-center gap-1">
+                <div className={`grid h-24 w-[4.4rem] place-items-center overflow-hidden rounded-md border ${it.found === null && !pic ? "border-hit" : "border-line"} bg-panel2`}>
+                  {it.found === undefined && !pic ? (
+                    <div className="bb-skel h-full w-full" />
+                  ) : pic ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={pic.data} alt={it.name} className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="px-1 text-center text-[10px] text-hit">ไม่เจอรูป</span>
+                  )}
+                </div>
+                <div className="text-center text-[10px] leading-tight text-muted">
+                  {it.found === undefined ? "กำลังหา..." : pic?.from === "db" ? "ฐานข้อมูล" : pic?.from === "web" ? `เว็บ · ${pic.note}` : pic?.from === "photo" ? <span className="text-hit">ไม่เจอรูป · ใช้รูปถ่าย</span> : pic?.from === "upload" ? "รูปที่อัปโหลด" : ""}
+                </div>
+              </div>
+              <div className="min-w-[14rem] flex-1 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted">{i + 1}.</span>
+                  <input className="field w-full text-sm font-medium" value={it.name} placeholder="ชื่อการ์ด เช่น CHARIZARD G LV.X 2009 #002" onChange={(e) => set(it.key, { name: e.target.value })} />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="flex items-center gap-1">
+                    ราคา
+                    <input className={`field num w-28 px-2 py-1 ${!it.value ? "border-hit/70" : ""}`} inputMode="numeric" value={fmtN(it.value)} placeholder="ใส่ราคา" onChange={(e) => set(it.key, { value: parseN(e.target.value) })} />
+                  </label>
+                  {!it.last && (
+                    <label className="flex items-center gap-1">
+                      เลข
+                      <input className="field num w-16 px-2 py-1" inputMode="numeric" value={it.number ?? ""} placeholder="-" onChange={(e) => set(it.key, { number: parseN(e.target.value) })} />
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1">
+                    <input type="checkbox" checked={it.last} onChange={(e) => setLast(it.key, e.target.checked)} />
+                    LAST ONE
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {it.found && it.crop && (
+                    <button className="btn-ghost px-2 py-0.5" onClick={() => set(it.key, { use: it.use === "crop" ? "found" : "crop" })}>
+                      {it.use === "crop" ? "ใช้รูปที่หาเจอ" : "ใช้รูปถ่ายจริงแทน"}
+                    </button>
+                  )}
+                  <button className="btn-ghost px-2 py-0.5" disabled={it.found === undefined || !it.name.trim()} onClick={() => lookFor(it.key, { ...it, searchJa: it.searchJa || it.name })}>
+                    🔎 หารูปใหม่
+                  </button>
+                  <label className="btn-ghost cursor-pointer px-2 py-0.5">
+                    ⬆ อัปโหลดรูป
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => upload(it.key, e.target.files?.[0])} />
+                  </label>
+                  {it.searchJa && <span className="text-muted">คำค้น: {it.searchJa}</span>}
+                </div>
+              </div>
+              <div className="flex flex-col">
+                <button className="px-1 text-xs text-muted hover:text-white disabled:opacity-30" disabled={i === 0} onClick={() => move(it.key, -1)} aria-label="ขึ้น">
+                  ▲
+                </button>
+                <button className="px-1 text-xs text-muted hover:text-hit" onClick={() => setItems((x) => x.filter((y) => y.key !== it.key))} aria-label="ลบ">
+                  ✕
+                </button>
+                <button className="px-1 text-xs text-muted hover:text-white disabled:opacity-30" disabled={i === items.length - 1} onClick={() => move(it.key, 1)} aria-label="ลง">
+                  ▼
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {(problems.length > 0 || warnings.length > 0) && (
+        <div className="card space-y-1 p-3 text-sm">
+          {problems.map((p) => (
+            <p key={p} className="text-hit">
+              ✗ {p}
+            </p>
+          ))}
+          {warnings.map((p) => (
+            <p key={p} className="text-gold">
+              ⚠ {p}
+            </p>
+          ))}
+        </div>
+      )}
+      {err && <p className="text-sm text-hit">{err}</p>}
+      {busy && <p className="text-sm text-gold">{busy}</p>}
+      <div className="flex justify-end">
+        <button className="btn-gold" disabled={!!busy || problems.length > 0} onClick={create}>
+          {looking ? `รอหารูปอีก ${looking} ใบ หรือ ` : ""}ไปแต่งโปสเตอร์ →
+        </button>
+      </div>
+    </div>
+  );
+}

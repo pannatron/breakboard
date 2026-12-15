@@ -11,7 +11,7 @@ import {
 import { api } from "@/components/ui";
 import { Modal } from "@/components/board/card-db-dialogs";
 
-type Box = { x: number; y: number; w: number; h: number }; // in the photo's own pixels
+export type Box = { x: number; y: number; w: number; h: number }; // in the photo's own pixels
 type P = {
   id: number;
   name: string;
@@ -23,7 +23,7 @@ type P = {
 /** The card window of a PSA slab: drops the label band at the top and the clear edge. */
 const CARD_WINDOW = { top: 0.255, bottom: 0.965, left: 0.075, right: 0.925 };
 
-function cropData(
+export function cropData(
   img: HTMLImageElement,
   b: Box,
   cardOnly: boolean,
