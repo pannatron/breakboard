@@ -56,7 +56,7 @@ For each card:
 - "card_number": the number printed on the card ("002", "024", "050/XY-P"), "" if unknown. "year": the year on the label, null if unknown. "card_lang": "ja", "en", "zh", "ko"... from the label or artwork.
 - "prize_number": the winning number ONLY if the shop's note or list says it. Positions like "top row left to right is No.37, 29, 99" refer to the photo layout. Otherwise null.
 - "value": the price in THB ONLY if the shop's note or list says it. NEVER guess or estimate a price: null when not given.
-- "is_last_one": true only for the card the shop calls the LAST ONE (at most one).
+- "is_last_one": true for the card(s) the shop calls the LAST ONE. A board may have more than one LAST ONE when the shop says so (e.g. "the 2 cards on the right are LAST ONE"). Otherwise false.
 
 "settings": price per SP, total SP, buyback, and a bundle deal (deal_sp SP for deal_price THB), ONLY from the shop's words; null when not said.
 List cards in the photo's reading order (top row left to right, then the next row), then typed-only cards in list order.
@@ -84,15 +84,13 @@ export async function POST(req: Request) {
     return Response.json({ error: (e as Error).message }, { status: 502 });
   }
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
-  let lastSeen = false;
   const cards = (Array.isArray(raw?.cards) ? raw.cards : [])
     .slice(0, 120)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((c: any) => {
       const photo = Number.isInteger(c.photo) && c.photo >= 0 && c.photo < photos.length ? c.photo : null;
       const box = photo != null ? toBox(c.box_2d) : null;
-      const last = !!c.is_last_one && !lastSeen;
-      if (last) lastSeen = true;
+      const last = !!c.is_last_one;
       return {
         photo: box ? photo : null,
         box,

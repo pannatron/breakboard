@@ -208,17 +208,7 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
       value: num(p.value),
       is_last_one: Boolean(p.is_last_one),
     }));
-  const lastOnes = prizes.filter((p: BoardDraft["prizes"][number]) => p.is_last_one);
-  if (lastOnes.length > 1) {
-    warnings.push("พบ LAST ONE มากกว่า 1 ใบ เก็บไว้ใบแรกใบเดียว");
-    let seen = false;
-    for (const p of prizes) {
-      if (p.is_last_one) {
-        if (seen) p.is_last_one = false;
-        seen = true;
-      }
-    }
-  }
+  // A board may have several LAST ONE prizes (all go to whoever buys the final SP).
   const noValue = prizes.filter((p: BoardDraft["prizes"][number]) => !p.value);
   if (noValue.length) warnings.push(`มีการ์ด ${noValue.length} ใบที่ยังไม่มีมูลค่า กรุณาใส่เองเพื่อให้ประเมินความเสี่ยงได้แม่น`);
   const noNumber = prizes.filter((p: BoardDraft["prizes"][number]) => !p.is_last_one && p.number == null);

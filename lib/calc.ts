@@ -180,12 +180,16 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
 
   const hitIds = new Set(liveDraws.filter((d) => d.prize_id != null).map((d) => d.prize_id));
   const regular = prizes.filter((p) => !p.is_last_one);
-  const lastOne = prizes.find((p) => p.is_last_one) || null;
-  const lastOneGiven = lastOne ? hitIds.has(lastOne.id) : false;
+  // A board can have several LAST ONE prizes; all go to whoever buys the final SP.
+  const lastOnes = prizes.filter((p) => p.is_last_one);
+  const lastOne = lastOnes[0] || null;
+  const lastOnesLeft = lastOnes.filter((p) => !hitIds.has(p.id));
+  const lastOneGiven = lastOnes.length > 0 && lastOnesLeft.length === 0;
+  const lastOnesValue = lastOnes.reduce((a, p) => a + p.value, 0);
   const remainingPrizes = regular.filter((p) => !hitIds.has(p.id)).sort((a, b) => b.value - a.value);
   const hitPrizes = regular.filter((p) => hitIds.has(p.id));
   const remainingPrizeValue = remainingPrizes.reduce((s, p) => s + p.value, 0);
-  const lastOneValue = lastOne && !lastOneGiven ? lastOne.value : 0;
+  const lastOneValue = lastOnesLeft.reduce((a, p) => a + p.value, 0);
   const remainingMisses = Math.max(0, unrevealed - remainingPrizes.length);
   const missCost = Math.max(board.buyback_amount, board.base_card_cost);
 
@@ -201,7 +205,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const allPrizeValue = regular.reduce((s, p) => s + p.value, 0);
   const planRevenue = board.total_sp * conservativePrice;
   const planCost =
-    allPrizeValue + Math.max(0, board.total_sp - regular.length) * missCost + (lastOne?.value || 0);
+    allPrizeValue + Math.max(0, board.total_sp - regular.length) * missCost + lastOnesValue;
   const planPnl = planRevenue - planCost;
   const planMargin = planRevenue > 0 ? planPnl / planRevenue : 0;
 
@@ -224,7 +228,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
 
   // Player value per SP at board open, to judge whether the board got hotter or colder.
   const initialEvPerSp = board.total_sp
-    ? (allPrizeValue + Math.max(0, board.total_sp - regular.length) * board.buyback_amount + (lastOne?.value || 0)) /
+    ? (allPrizeValue + Math.max(0, board.total_sp - regular.length) * board.buyback_amount + lastOnesValue) /
       board.total_sp
     : 0;
   const heatIndex = initialEvPerSp ? playerEvPerSp / initialEvPerSp : 1;
@@ -270,6 +274,8 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
     remainingPrizeValue,
     remainingMisses,
     lastOne,
+    lastOnes,
+    lastOnesLeft,
     lastOneGiven,
     projectedPnl,
     projectedMargin,
@@ -337,7 +343,7 @@ export function advise(board: Board, s: BoardStats) {
   const R = s.remainingSp;
   const p = s.conservativePrice;
   const missCost = Math.max(board.buyback_amount, board.base_card_cost);
-  const lastOneValue = s.lastOne && !s.lastOneGiven ? s.lastOne.value : 0;
+  const lastOneValue = s.lastOnesLeft.reduce((a, p) => a + p.value, 0);
   const prizeVals = s.remainingPrizes.map((x) => x.value).sort((a, b) => b - a);
   const misses = Math.max(0, R - prizeVals.length);
   const remainingCost = prizeVals.reduce((a, b) => a + b, 0) + misses * missCost + lastOneValue;

@@ -20,7 +20,8 @@ export type PosterData = {
   hits: number;
   top: PosterItem[];
   small: PosterItem[];
-  last: PosterItem | null;
+  /** LAST ONE prizes (usually one; all go to whoever buys the final SP). */
+  lasts: PosterItem[];
 };
 
 const M = `"Montserrat","Kanit",sans-serif`;
@@ -580,18 +581,21 @@ function grid(items: PosterItem[], bw: number, cols: number, d: PosterData, gap:
 }
 
 function Horizontal({ d }: { d: PosterData }) {
-  const { w, h, top, small, last } = d;
+  const { w, h, top, small, lasts } = d;
   const tw = top.length <= 3 ? 300 : 246;
   const left = small.slice(0, Math.ceil(small.length / 2));
   const right = small.slice(left.length);
   const colsFor = (n: number) => (n <= 3 ? n : n <= 6 ? 3 : Math.ceil(n / 2));
   const showSeal = d.s.showBuyback && d.buyback > 0;
-  const loW = 200;
+  // LAST ONE slabs sit side by side in the bottom-right corner; two or more get a little smaller.
+  const loW = lasts.length > 1 ? 172 : 200;
+  const loGap = 22;
+  const loAll = lasts.length ? lasts.length * loW + (lasts.length - 1) * loGap : 0;
   const sideTop = 612, sideH = h - sideTop - 16;
   const leftX = showSeal ? 210 : 30;
   const leftW = w / 2 - 240 - 20 - leftX;
   const rightX = w / 2 + 240 + 20;
-  const rightW = (last ? w - loW - 70 : w - 30) - rightX;
+  const rightW = (lasts.length ? w - loAll - 70 : w - 30) - rightX;
   return (
     <>
       <div style={{ position: "absolute", left: 0, right: 0, top: 14 }}>
@@ -619,9 +623,11 @@ function Horizontal({ d }: { d: PosterData }) {
           {grid(right, 132, colsFor(right.length), d, 18)}
         </Fit>
       )}
-      {last && (
-        <div style={{ position: "absolute", right: 34, bottom: 34, zIndex: 7 }}>
-          <Slab item={last} w={loW} kind="last" price={d.s.showLastPrice && last.value ? fmt(last.value) : undefined} theme={d.theme} />
+      {lasts.length > 0 && (
+        <div style={{ position: "absolute", right: 34, bottom: 34, zIndex: 7, display: "flex", gap: loGap, alignItems: "flex-end" }}>
+          {lasts.map((it) => (
+            <Slab key={it.id} item={it} w={loW} kind="last" price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
+          ))}
         </div>
       )}
       {showSeal && (
@@ -634,7 +640,7 @@ function Horizontal({ d }: { d: PosterData }) {
 }
 
 function Vertical({ d }: { d: PosterData }) {
-  const { w, h, top, small, last } = d;
+  const { w, h, top, small, lasts } = d;
   const k = w / 1080;
   const tall = h / w > 1.5;
   const ts = (tall ? 84 : 64) * k;
@@ -665,10 +671,12 @@ function Vertical({ d }: { d: PosterData }) {
             </div>
             {rest[1] && slab(rest[1], 2)}
           </div>
-          {(small.length > 0 || last) && (
-            <div style={{ display: "flex", alignItems: "center", gap: 26, marginTop: last ? 30 : 0 }}>
+          {(small.length > 0 || lasts.length > 0) && (
+            <div style={{ display: "flex", alignItems: "center", gap: 26, marginTop: lasts.length ? 30 : 0 }}>
               {small.length > 0 && grid(small, bw, cols, d, 14)}
-              {last && <Slab item={last} w={Math.round(bw * 2.05)} kind="last" price={d.s.showLastPrice && last.value ? fmt(last.value) : undefined} theme={d.theme} />}
+              {lasts.map((it) => (
+                <Slab key={it.id} item={it} w={Math.round(bw * (lasts.length > 1 ? 1.7 : 2.05))} kind="last" price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
+              ))}
             </div>
           )}
         </div>

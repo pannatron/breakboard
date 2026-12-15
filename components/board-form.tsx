@@ -52,7 +52,7 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
       prizes: draft.prizes.map((p, j) => {
         if (j === i) return { ...p, ...patch, ...(patch.is_last_one ? { number: null } : {}) };
         // only one LAST ONE
-        return patch.is_last_one ? { ...p, is_last_one: false } : p;
+        return p; // several LAST ONE prizes are allowed
       }),
     });
 
@@ -121,12 +121,12 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
 
       <section className="card p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="font-semibold">การ์ดรางวัล ({draft.prizes.filter((p) => !p.is_last_one).length} HITS{draft.prizes.some((p) => p.is_last_one) ? " + LAST ONE" : ""})</h3>
+          <h3 className="font-semibold">การ์ดรางวัล ({draft.prizes.filter((p) => !p.is_last_one).length} HITS{draft.prizes.some((p) => p.is_last_one) ? ` + LAST ONE${draft.prizes.filter((p) => p.is_last_one).length > 1 ? ` ×${draft.prizes.filter((p) => p.is_last_one).length}` : ""}` : ""})</h3>
           <div className="flex gap-2">
             <button className="btn-ghost text-xs" onClick={() => up({ prizes: [...draft.prizes, { number: null, name: "", value: 0, is_last_one: false }] })}>
               + เพิ่มการ์ด
             </button>
-            {!draft.prizes.some((p) => p.is_last_one) && (
+            {true && (
               <button className="btn-ghost text-xs" onClick={() => up({ prizes: [...draft.prizes, { number: null, name: "", value: 0, is_last_one: true }] })}>
                 + LAST ONE
               </button>

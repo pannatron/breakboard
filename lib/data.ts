@@ -93,8 +93,6 @@ export function validateBoardInput(b: BoardInput) {
   if (!b.name?.trim()) throw new AppError("กรุณาใส่ชื่อกระดาน");
   if (!(b.price_per_sp > 0)) throw new AppError("ราคาต่อ SP ต้องมากกว่า 0");
   if (!(b.total_sp > 0 && b.total_sp <= 2000)) throw new AppError("จำนวน SP ต้องอยู่ระหว่าง 1-2000");
-  const lastOnes = b.prizes.filter((p) => p.is_last_one);
-  if (lastOnes.length > 1) throw new AppError("รางวัล LAST ONE มีได้ใบเดียว");
   const seen = new Set<number>();
   for (const p of b.prizes) {
     if (!p.name?.trim()) throw new AppError("การ์ดรางวัลทุกใบต้องมีชื่อ");
@@ -464,12 +462,12 @@ export async function createTurn(input: TurnInput) {
     throw new AppError("บันทึกไม่สำเร็จ (ซองหรือเลขซ้ำกับรายการที่เพิ่งบันทึก) ลองโหลดหน้าใหม่", 409);
   }
 
-  // LAST ONE: whoever buys the final SP of the board.
+  // LAST ONE: whoever buys the final SP of the board gets every LAST ONE prize (a board may have several).
   let lastOneAwarded = false;
-  const lastOne = prizes.find((p) => p.is_last_one);
-  if (lastOne && live.length + n === board.total_sp) {
-    const already = draws.some((d) => !d.voided && d.prize_id === lastOne.id);
-    if (!already) {
+  if (live.length + n === board.total_sp) {
+    for (const lastOne of prizes.filter((p) => p.is_last_one)) {
+      const already = draws.some((d) => !d.voided && d.prize_id === lastOne.id);
+      if (already) continue;
       const resolution: Resolution = input.lastOne?.resolution === "sellback" ? "sellback" : "keep";
       const pctUsed = resolution === "sellback" ? (input.lastOne?.sellbackPct ?? board.sellback_pct) : null;
       const eco = drawEconomics(board, lastOne.value, resolution, pctUsed);

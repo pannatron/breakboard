@@ -61,7 +61,7 @@ export function EntryGrid({
   const prizeByNumber = useMemo(() => new Map(prizes.filter((p) => !p.is_last_one).map((p) => [p.number!, p])), [prizes]);
   const prizeById = useMemo(() => new Map(prizes.map((p) => [p.id, p])), [prizes]);
   const nameByTurn = useMemo(() => new Map(turns.map((t) => [t.id, t.player_name])), [turns]);
-  const lastOne = live.find((d) => d.kind === "last_one");
+  const lastOnes = live.filter((d) => d.kind === "last_one");
   const maxRowCount = Math.ceil(total / per);
 
   const recent = [...live].filter((d) => d.kind === "draw").sort((a, b) => {
@@ -706,8 +706,8 @@ export function EntryGrid({
                 </tr>
               );
             })}
-            {lastOne && (
-              <tr className="border-t border-gold/50 bg-gold/10">
+            {lastOnes.map((lastOne) => (
+              <tr key={lastOne.id} className="border-t border-gold/50 bg-gold/10">
                 <td className="px-2 py-2 text-xs font-bold text-gold">LAST ONE</td>
                 <td className="px-2 py-2">{nameByTurn.get(lastOne.turn_id)}</td>
                 <td></td>
@@ -717,7 +717,7 @@ export function EntryGrid({
                 <td className="px-2 py-1">{resolutionSelect(lastOne)}</td>
                 <td></td>
               </tr>
-            )}
+            ))}
           </tbody>
         </table>
         {!recent.length && <p className="py-8 text-center text-sm text-muted">ยังไม่มีรายการ เริ่มคีย์ที่แถบด้านบนได้เลย</p>}

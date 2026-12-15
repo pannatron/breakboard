@@ -77,7 +77,7 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
     const pos = new Map(s.order.map((pid, i) => [pid, i]));
     return [...list].sort((a, b) => (pos.get(a.id) ?? 1e6 + a.sort) - (pos.get(b.id) ?? 1e6 + b.sort));
   }, [data, s.order]);
-  const lastPrize = data?.prizes.find((p) => p.is_last_one) || null;
+  const lastPrizes = useMemo(() => data?.prizes.filter((p) => p.is_last_one) || [], [data]);
 
   const move = (pid: number, dir: -1 | 1) => {
     const ids = regular.map((p) => p.id);
@@ -115,10 +115,10 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
         hits: regular.length,
         top: regular.slice(0, featured).map(item),
         small: regular.slice(featured).map(item),
-        last: lastPrize ? item(lastPrize) : null,
+        lasts: lastPrizes.map(item),
       };
     },
-    [data, s, regular, lastPrize]
+    [data, s, regular, lastPrizes]
   );
   const poster = posterFor(size);
 
@@ -447,8 +447,8 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                   </div>
                 </div>
               ))}
-              {lastPrize && (
-                <div className="flex items-center gap-2 rounded-lg border border-gold/60 bg-gold/10 px-2 py-1.5">
+              {lastPrizes.map((lastPrize) => (
+                <div key={lastPrize.id} className="flex items-center gap-2 rounded-lg border border-gold/60 bg-gold/10 px-2 py-1.5">
                   <PrizePhoto prizeId={lastPrize.id} prizeName={lastPrize.name} photoId={lastPrize.photo_id} onChanged={load} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">🏆 LAST ONE · {lastPrize.name}</div>
@@ -464,8 +464,8 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                     onChange={(e) => set("pop", { ...s.pop, [String(lastPrize.id)]: e.target.value })}
                   />
                 </div>
-              )}
-              {!regular.length && !lastPrize && <div className="text-sm text-muted">กระดานนี้ยังไม่มีรางวัล</div>}
+              ))}
+              {!regular.length && !lastPrizes.length && <div className="text-sm text-muted">กระดานนี้ยังไม่มีรางวัล</div>}
             </div>
             {priceErr && <p className="text-xs text-hit">{priceErr}</p>}
             <p className="text-xs text-muted">กด 📷 เพื่อใส่รูปการ์ด (ค้นจากคลังรูปของร้านหรืออัปโหลดใหม่) · ช่อง POP เว้นว่างได้</p>

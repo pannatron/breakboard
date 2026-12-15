@@ -219,15 +219,15 @@ export default function BoardReportPage({ params }: { params: Promise<{ id: stri
                 <span className="num text-muted">{fmt(p.value)}</span>
               </div>
             ))}
-            {stats.lastOne && !stats.lastOneGiven && (
-              <div className="flex justify-between">
+            {stats.lastOnesLeft.map((lo) => (
+              <div key={lo.id} className="flex justify-between">
                 <span>
                   <span className="mr-1.5 text-gold">LAST</span>
-                  {stats.lastOne.name}
+                  {lo.name}
                 </span>
-                <span className="num text-muted">{fmt(stats.lastOne.value)}</span>
+                <span className="num text-muted">{fmt(lo.value)}</span>
               </div>
-            )}
+            ))}
             {!remainingPrizes.length && <p className="text-muted">ออกครบทุกใบแล้ว</p>}
           </div>
         </section>
