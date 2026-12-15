@@ -53,8 +53,8 @@ function picOf(it: Item): Pic | undefined {
 export function PosterWizard() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
-  const [photos, setPhotos] = useState<{ url: string; name: string }[]>([]);
-  const imgs = useRef<(HTMLImageElement | null)[]>([]);
+  // Each photo is kept loaded here, not only on screen: the cards are cut from it after step 1 is gone.
+  const [photos, setPhotos] = useState<{ url: string; name: string; img: HTMLImageElement }[]>([]);
   const [list, setList] = useState("");
   const [note, setNote] = useState("");
   const [items, setItems] = useState<Item[]>([]);
@@ -63,9 +63,17 @@ export function PosterWizard() {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [thinking, setThinking] = useState(false);
+  // The AI is still sending cards (the list fills in while it works).
+  const [aiRunning, setAiRunning] = useState(false);
+  const aiLive = useRef(false);
+  // The shop's card list as a file: a PDF or a picture of the price table.
+  const [docs, setDocs] = useState<{ name: string; data: string }[]>([]);
   const [choosing, setChoosing] = useState<number | null>(null);
 
-  useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), [photos]);
+  // Free the photos when leaving the page (not on every change: the earlier ones are still in use).
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  useEffect(() => () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
 
   // Last poster's prices as a starting point.
   useEffect(() => {
@@ -90,7 +98,17 @@ export function PosterWizard() {
 
   const addPhotos = (files: FileList | File[] | null) => {
     const fs = [...(files || [])].filter((f) => f.type.startsWith("image/"));
-    setPhotos((p) => [...p, ...fs.map((f) => ({ url: URL.createObjectURL(f), name: f.name }))].slice(0, 4));
+    setPhotos((p) =>
+      [
+        ...p,
+        ...fs.map((f) => {
+          const url = URL.createObjectURL(f);
+          const img = new Image();
+          img.src = url;
+          return { url, name: f.name, img };
+        }),
+      ].slice(0, 4),
+    );
   };
   useEffect(() => {
     if (step !== 1) return;
@@ -109,13 +127,34 @@ export function PosterWizard() {
       .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
   };
 
+  type PlanCard = { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean };
   const plan = async () => {
     setErr("");
     setThinking(true);
+    setItems([]);
+    aiLive.current = true;
+    setAiRunning(true);
+    // Pictures are looked for while the AI is still writing the list, three at a time.
+    const queue: Item[] = [];
+    const worker = async () => {
+      while (aiLive.current || queue.length) {
+        const it = queue.shift();
+        if (!it) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        const f = await findPicture(it).catch(() => null);
+        setItems((x) => x.map((y) => (y.key === it.key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y)));
+      }
+    };
+    const workers = Promise.all([worker(), worker(), worker()]);
+    let got = 0;
+    let hits = 0;
     try {
       // A smaller copy of each photo is plenty for finding slabs and reading labels.
-      const small = photos.map((_, i) => {
-        const im = imgs.current[i]!;
+      await Promise.all(photos.map((p) => p.img.decode().catch(() => {})));
+      const small = photos.map((p) => {
+        const im = p.img;
         const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
         const cv = document.createElement("canvas");
         cv.width = Math.round(im.naturalWidth * k);
@@ -123,46 +162,89 @@ export function PosterWizard() {
         cv.getContext("2d")!.drawImage(im, 0, 0, cv.width, cv.height);
         return cv.toDataURL("image/jpeg", 0.88);
       });
-      const r = await api<{
-        settings: Settings;
-        cards: { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean }[];
-      }>(`/api/card-db/poster-plan`, { method: "POST", json: { photos: small, list, note } });
-      if (!r.cards.length) throw new Error("AI ไม่เจอการ์ด ลองรูปที่ชัดกว่านี้ หรือพิมพ์รายการเอง");
-      const its: Item[] = r.cards.map((c) => {
-        let crop: Pic | undefined;
-        const im = c.photo != null ? imgs.current[c.photo] : null;
-        if (im && c.box) {
-          const [y0, x0, y1, x1] = c.box;
-          const W = im.naturalWidth, H = im.naturalHeight;
-          crop = { data: cropData(im, { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H }, true), from: "photo" };
-        }
-        return { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
+      const res = await fetch(`/api/card-db/poster-plan`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ photos: small, docs: docs.map((d) => d.data), list, note }),
       });
-      setItems(its);
-      const s = r.settings;
-      setSt((o) => ({
-        price_per_sp: s.price_per_sp ?? o.price_per_sp,
-        total_sp: s.total_sp ?? o.total_sp,
-        buyback: s.buyback ?? o.buyback,
-        deal_sp: s.deal_sp ?? o.deal_sp,
-        deal_price: s.deal_price ?? o.deal_price,
-      }));
-      setName(`POKEMON ${its.filter((i) => !i.last).length} HITS PSA 10`);
-      setStep(2);
-      // Look for every card's picture, three at a time.
-      const queue = [...its];
-      const worker = async () => {
-        while (queue.length) {
-          const it = queue.shift()!;
-          const f = await findPicture(it).catch(() => null);
-          setItems((x) => x.map((y) => (y.key === it.key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y)));
+      if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || `AI ทำงานไม่สำเร็จ (${res.status})`);
+      // The answer comes line by line: settings, then one card at a time.
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const m = JSON.parse(line) as { settings?: Settings; card?: PlanCard; done?: boolean; error?: string };
+          if (m.error) throw new Error(m.error);
+          if (m.settings) {
+            const v = m.settings;
+            setSt((o) => ({
+              price_per_sp: v.price_per_sp ?? o.price_per_sp,
+              total_sp: v.total_sp ?? o.total_sp,
+              buyback: v.buyback ?? o.buyback,
+              deal_sp: v.deal_sp ?? o.deal_sp,
+              deal_price: v.deal_price ?? o.deal_price,
+            }));
+          }
+          if (m.card) {
+            const c = m.card;
+            let crop: Pic | undefined;
+            const im = c.photo != null ? photos[c.photo]?.img : null;
+            if (im && c.box) {
+              const [y0, x0, y1, x1] = c.box;
+              const W = im.naturalWidth, H = im.naturalHeight;
+              crop = { data: cropData(im, { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H }, true), from: "photo" };
+            }
+            const it: Item = { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
+            got++;
+            if (!c.last) hits++;
+            setItems((x) => [...x, it]);
+            queue.push(it);
+            // Show the list as soon as the first card is in.
+            if (got === 1) {
+              setStep(2);
+              setThinking(false);
+            }
+          }
         }
-      };
-      Promise.all([worker(), worker(), worker()]);
+      }
+      if (!got) throw new Error("AI ไม่เจอการ์ด ลองรูปที่ชัดกว่านี้ หรือพิมพ์รายการเอง");
+      setName(`POKEMON ${hits} HITS PSA 10`);
     } catch (e) {
       setErr((e as Error).message);
+      if (!got) setStep(1);
     }
+    aiLive.current = false;
+    setAiRunning(false);
     setThinking(false);
+    await workers;
+  };
+
+  const addDocs = async (files: FileList | null) => {
+    for (const f of [...(files || [])]) {
+      if (f.type === "application/pdf") {
+        if (f.size > 7_000_000) {
+          setErr(`ไฟล์ ${f.name} ใหญ่เกินไป (ไม่เกิน 7 MB)`);
+          continue;
+        }
+        const data = await new Promise<string>((ok) => {
+          const r = new FileReader();
+          r.onload = () => ok(String(r.result));
+          r.readAsDataURL(f);
+        });
+        setDocs((d) => [...d, { name: f.name, data }].slice(0, 3));
+      } else if (f.type.startsWith("image/")) {
+        const data = await shrinkImage(f, 1800);
+        setDocs((d) => [...d, { name: f.name, data }].slice(0, 3));
+      }
+    }
   };
 
   const set = (key: number, patch: Partial<Item>) => setItems((x) => x.map((y) => (y.key === key ? { ...y, ...patch } : y)));
@@ -251,7 +333,7 @@ export function PosterWizard() {
     }
   };
 
-  if (step === 1 && thinking) return <Thinking photos={photos.length} />;
+  if (step === 1 && thinking) return <Thinking photos={photos.length} docs={docs.length} />;
   if (step === 1)
     return (
       <div className="space-y-5">
@@ -281,9 +363,6 @@ export function PosterWizard() {
                   <div key={p.url} className="relative">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      ref={(el) => {
-                        imgs.current[i] = el;
-                      }}
                       src={p.url}
                       alt=""
                       className="h-28 w-auto rounded-lg border border-line object-contain"
@@ -291,7 +370,10 @@ export function PosterWizard() {
                     <button
                       type="button"
                       className="absolute right-1 top-1 rounded-full bg-black/70 px-1.5 text-xs text-white"
-                      onClick={() => setPhotos((x) => x.filter((_, j) => j !== i))}
+                      onClick={() => {
+                        URL.revokeObjectURL(p.url);
+                        setPhotos((x) => x.filter((_, j) => j !== i));
+                      }}
                       aria-label="เอารูปออก"
                     >
                       ✕
@@ -302,7 +384,20 @@ export function PosterWizard() {
             )}
           </div>
           <div className="card space-y-3 p-4">
-            <div className="font-semibold">⌨️ พิมพ์รายการการ์ด (ไม่บังคับ)</div>
+            <div className="font-semibold">📄 รายการการ์ด (ไม่บังคับ)</div>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line p-3 text-sm hover:border-gold">
+              📎 แนบไฟล์รายการ (PDF หรือรูปตารางราคา)
+              <input type="file" accept="application/pdf,image/*" multiple className="hidden" onChange={(e) => (addDocs(e.target.files), (e.target.value = ""))} />
+            </label>
+            {docs.map((d, i) => (
+              <div key={i} className="flex items-center justify-between rounded-lg bg-panel2 px-2 py-1 text-xs">
+                <span className="truncate">📄 {d.name}</span>
+                <button className="text-muted hover:text-hit" onClick={() => setDocs((x) => x.filter((_, j) => j !== i))} aria-label="เอาไฟล์ออก">
+                  ✕
+                </button>
+              </div>
+            ))}
+            <div className="text-xs text-muted">หรือพิมพ์/วางรายการเอง:</div>
             <textarea
               className="field min-h-[9rem] w-full text-sm"
               value={list}
@@ -324,7 +419,7 @@ export function PosterWizard() {
         {err && <p className="text-sm text-hit">{err}</p>}
         {busy && <p className="text-sm text-gold">{busy}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-gold" disabled={!!busy || (!photos.length && !list.trim())} onClick={plan}>
+          <button className="btn-gold" disabled={!!busy || (!photos.length && !docs.length && !list.trim())} onClick={plan}>
             🤖 ให้ AI จัดรายการ →
           </button>
           <button
@@ -391,6 +486,14 @@ export function PosterWizard() {
           ＋ เพิ่มการ์ด
         </button>
       </div>
+      {aiRunning && (
+        <div className="card flex items-center gap-3 border-gold/60 p-3 text-sm">
+          <div className="bb-ball shrink-0" style={{ width: 30, height: 30, boxShadow: "0 0 0 2px #111" }} />
+          <div>
+            <b className="text-gold">AI ยังจัดรายการอยู่</b> · ได้แล้ว {items.length} ใบ การ์ดจะขึ้นมาเรื่อยๆ และเริ่มหารูปให้ทันที
+          </div>
+        </div>
+      )}
       {looking > 0 && (
         <div className="card flex items-center gap-3 p-3 text-sm">
           <div className="bb-ball shrink-0" style={{ width: 30, height: 30, boxShadow: "0 0 0 2px #111" }} />
@@ -512,8 +615,8 @@ export function PosterWizard() {
       {err && <p className="text-sm text-hit">{err}</p>}
       {busy && <p className="text-sm text-gold">{busy}</p>}
       <div className="flex justify-end">
-        <button className="btn-gold" disabled={!!busy || problems.length > 0} onClick={create}>
-          {looking ? `รอหารูปอีก ${looking} ใบ หรือ ` : ""}ไปแต่งโปสเตอร์ →
+        <button className="btn-gold" disabled={!!busy || aiRunning || problems.length > 0} onClick={create}>
+          {aiRunning ? "รอ AI จัดรายการให้เสร็จก่อน" : `${looking ? `รอหารูปอีก ${looking} ใบ หรือ ` : ""}ไปแต่งโปสเตอร์ →`}
         </button>
       </div>
     </div>
@@ -521,22 +624,25 @@ export function PosterWizard() {
 }
 
 /** While the AI reads the photos: a big rolling ball, the step it's on and how long it has taken. */
-function Thinking({ photos }: { photos: number }) {
+function Thinking({ photos, docs }: { photos: number; docs: number }) {
   const [sec, setSec] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setSec((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  const steps = photos
-    ? ["ส่งรูปให้ AI", "หาการ์ดทุกใบในรูป", "อ่านป้าย PSA (ชื่อ ปี เลขการ์ด)", "ตั้งชื่อรางวัลและคำค้นรูป", "ใส่เลขรางวัล ราคา และ LAST ONE ตามที่บอก"]
-    : ["ส่งรายการให้ AI", "แยกการ์ดทีละใบ", "ตั้งชื่อรางวัลและคำค้นรูป", "ใส่เลขรางวัล ราคา และ LAST ONE ตามที่บอก"];
-  const at = Math.min(steps.length - 1, Math.floor(sec / 8));
+  const steps = [
+    photos ? "ส่งรูปการ์ดให้ AI" : "ส่งรายการให้ AI",
+    ...(docs ? ["อ่านไฟล์รายการ (ชื่อ ราคา ราคา/SP ดีล Buyback)"] : []),
+    ...(photos ? ["หาการ์ดทุกใบในรูป และอ่านป้าย PSA"] : []),
+    "เริ่มส่งการ์ดทีละใบ (จะขึ้นหน้าตรวจรายการทันทีที่ได้ใบแรก)",
+  ];
+  const at = Math.min(steps.length - 1, Math.floor(sec / 6));
   return (
     <div className="card mx-auto mt-6 flex max-w-lg flex-col items-center gap-5 p-8 text-center" aria-live="polite">
       <div className="bb-ball" />
       <div>
         <div className="text-xl font-bold">🤖 AI กำลังดูการ์ดและจัดรายการ</div>
-        <div className="mt-1 text-sm text-muted">ปกติใช้ 30-60 วินาที · ผ่านไปแล้ว {sec} วินาที</div>
+        <div className="mt-1 text-sm text-muted">การ์ดใบแรกมักขึ้นภายใน 15-30 วินาที · ผ่านไปแล้ว {sec} วินาที</div>
       </div>
       <ol className="w-full space-y-1.5 text-left text-sm">
         {steps.map((s, i) => (

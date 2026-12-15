@@ -42,3 +42,97 @@ export function imagePart(dataUrl: unknown): Part | null {
   if (!m || m[2].length > 8_000_000) return null;
   return { inlineData: { mimeType: m[1], data: m[2] } };
 }
+
+/** "data:application/pdf;base64,..." (or a picture of a list) → an inline part for Gemini. */
+export function docPart(dataUrl: unknown): Part | null {
+  const m = String(dataUrl || "").match(/^data:(application\/pdf|image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m || m[2].length > 10_000_000) return null;
+  return { inlineData: { mimeType: m[1], data: m[2] } };
+}
+
+/**
+ * Like geminiJson, but hands back the text as it is written, so the page can show
+ * each card the moment the AI has finished it.
+ */
+export async function geminiStream(parts: Part[], schema: object, tag: string, onText: (all: string) => void): Promise<{ model: string; text: string }> {
+  if (!process.env.GEMINI_API_KEY) throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์");
+  const { GoogleGenAI } = await import("@google/genai");
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const model = process.env.GEMINI_LOCATE_MODEL || (await pickGeminiModel(ai, false));
+  const contents = [{ role: "user", parts }];
+  const base = { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0 };
+  for (const level of ["LOW", "DEFAULT"]) {
+    let text = "";
+    try {
+      const t0 = Date.now();
+      const stream = await ai.models.generateContentStream({
+        model,
+        contents,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
+      });
+      for await (const chunk of stream) {
+        text += chunk.text || "";
+        onText(text);
+      }
+      console.log(`[breakboard] ${tag} ${model} thinking=${level} stream ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      return { model, text };
+    } catch (e) {
+      console.log(`[breakboard] ${tag} ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
+      // Only retry when nothing came back yet (the setting wasn't accepted).
+      if (text || level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error("AI ทำงานไม่สำเร็จ ลองใหม่อีกครั้ง");
+    }
+  }
+  throw new Error("AI ทำงานไม่สำเร็จ");
+}
+
+/** End index of the JSON object or array starting at text[i] ("{" or "["), or -1 if it isn't complete yet. */
+function closeOf(text: string, i: number) {
+  let depth = 0;
+  let str = false;
+  for (let k = i; k < text.length; k++) {
+    const c = text[k];
+    if (str) {
+      if (c === "\\") k++;
+      else if (c === '"') str = false;
+    } else if (c === '"') str = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) return k;
+    }
+  }
+  return -1;
+}
+
+/** From half-written JSON: the finished object under `key`, and every finished item of the array under `listKey`. */
+export function partialJson(text: string, key: string, listKey: string): { obj: unknown; items: unknown[] } {
+  let obj: unknown = null;
+  const ki = text.indexOf(`"${key}"`);
+  if (ki >= 0) {
+    const s = text.indexOf("{", ki);
+    const e = s >= 0 ? closeOf(text, s) : -1;
+    if (e > 0)
+      try {
+        obj = JSON.parse(text.slice(s, e + 1));
+      } catch {}
+  }
+  const items: unknown[] = [];
+  const li = text.indexOf(`"${listKey}"`);
+  let i = li >= 0 ? text.indexOf("[", li) + 1 : 0;
+  if (li >= 0 && i > 0) {
+    for (;;) {
+      while (i < text.length && /[\s,]/.test(text[i])) i++;
+      if (text[i] !== "{") break;
+      const e = closeOf(text, i);
+      if (e < 0) break;
+      try {
+        items.push(JSON.parse(text.slice(i, e + 1)));
+      } catch {
+        break;
+      }
+      i = e + 1;
+    }
+  }
+  return { obj, items };
+}
