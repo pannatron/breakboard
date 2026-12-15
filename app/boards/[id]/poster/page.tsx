@@ -196,6 +196,41 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
     }
   };
   const noSales = !!data && !data.draws.some((d) => !d.voided);
+  // Prices typed in the poster studio go straight to the board (the poster reads them from there).
+  const [priceErr, setPriceErr] = useState("");
+  const [dealDraft, setDealDraft] = useState<{ sp: number | null; price: number | null }>({ sp: null, price: null });
+  const saveBoard = async (patch: Record<string, unknown>) => {
+    setPriceErr("");
+    try {
+      await api(`/api/boards/${id}`, { method: "PATCH", json: patch });
+      await load();
+    } catch (e) {
+      setPriceErr((e as Error).message);
+      throw e;
+    }
+  };
+  const savePrize = async (prizeId: number, value: number) => {
+    setPriceErr("");
+    try {
+      await api(`/api/prizes/${prizeId}`, { method: "PATCH", json: { value } });
+      await load();
+    } catch (e) {
+      setPriceErr((e as Error).message);
+      throw e;
+    }
+  };
+  const promosNow = data?.board.promos || [];
+  const deal = [...promosNow].filter((x) => x.sp > 1 && x.price > 0).sort((a, b) => a.sp - b.sp)[0] || null;
+  const saveDeal = async (sp: number | null, price: number | null) => {
+    const others = promosNow.filter((x) => x !== deal);
+    // Both boxes filled: the deal is set; one box still empty: wait for the other.
+    if (sp && price) {
+      if (sp < 2) return setPriceErr("ดีลต้องมีอย่างน้อย 2 SP");
+      await saveBoard({ promos: [...others, { sp, price, label: `${sp} SP DEAL` }] });
+      setDealDraft({ sp: null, price: null });
+    } else if (deal) await saveBoard({ promos: others });
+    else setDealDraft({ sp, price });
+  };
   const respread = async () => {
     if (!data) return;
     if (!confirm("สุ่มเลขรางวัลใหม่ทั้งกระดาน ให้กระจายทุกช่วงและเลขท้ายไม่ซ้ำ?")) return;
@@ -318,9 +353,39 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                 </label>
               ))}
             </div>
-            <div className="text-xs text-muted">
-              ราคา {fmt(board.price_per_sp)}/SP · {board.total_sp} SP · Buyback {fmt(board.buyback_amount)} · โปรและราคาแก้ที่หน้าตั้งค่ากระดาน
-            </div>
+            {noSales ? (
+              <div className="space-y-1.5 rounded-lg border border-line bg-panel2 p-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                  <label className="flex items-center justify-between gap-2">
+                    ราคา/SP
+                    <NumBox className="w-24" value={board.price_per_sp} onSave={(n) => saveBoard({ price_per_sp: n || 0 })} />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    จำนวน SP
+                    <NumBox className="w-24" value={board.total_sp} onSave={(n) => saveBoard({ total_sp: n || 0 })} />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    Buyback
+                    <NumBox className="w-24" value={board.buyback_amount} onSave={(n) => saveBoard({ buyback_amount: n || 0 })} />
+                  </label>
+                  <span />
+                  <label className="flex items-center justify-between gap-2">
+                    ดีล (SP)
+                    <NumBox className="w-24" placeholder="ไม่มี" value={deal?.sp ?? dealDraft.sp} onSave={(n) => saveDeal(n, deal?.price ?? dealDraft.price)} />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    ราคาดีล
+                    <NumBox className="w-24" placeholder="ไม่มี" value={deal?.price ?? dealDraft.price} onSave={(n) => saveDeal(deal?.sp ?? dealDraft.sp, n)} />
+                  </label>
+                </div>
+                {priceErr && <p className="text-hit">{priceErr}</p>}
+                <p className="text-muted">แก้แล้วโปสเตอร์เปลี่ยนตามทันที · ดีลเว้นว่างได้ถ้าไม่มี (ลบช่องใดช่องหนึ่ง = เอาดีลออก)</p>
+              </div>
+            ) : (
+              <div className="text-xs text-muted">
+                ราคา {fmt(board.price_per_sp)}/SP · {board.total_sp} SP · Buyback {fmt(board.buyback_amount)} · กระดานนี้มีคนจุ่มแล้ว ราคาต่อ SP/ดีลแก้ที่หน้ากระดาน
+              </div>
+            )}
           </div>
 
           <div className="card space-y-2 p-4">
@@ -360,9 +425,10 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                       <span className="num mr-1 rounded bg-gold px-1 text-xs font-bold text-ink">{p.number ?? "-"}</span>
                       {p.name}
                     </div>
-                    <div className="num text-xs text-muted">
-                      {i < s.featured ? `★ อันดับ ${i + 1} · ` : ""}
-                      {fmt(p.value)}
+                    <div className="num flex items-center gap-1.5 text-xs text-muted">
+                      {i < s.featured ? `★ อันดับ ${i + 1}` : ""}
+                      <NumBox className="w-24" value={p.value} onSave={(n) => savePrize(p.id, n || 0)} />
+                      <span>฿</span>
                     </div>
                   </div>
                   <input
@@ -386,7 +452,10 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                   <PrizePhoto prizeId={lastPrize.id} prizeName={lastPrize.name} photoId={lastPrize.photo_id} onChanged={load} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">🏆 LAST ONE · {lastPrize.name}</div>
-                    <div className="num text-xs text-muted">{fmt(lastPrize.value)}</div>
+                    <div className="num flex items-center gap-1.5 text-xs text-muted">
+                      <NumBox className="w-24" value={lastPrize.value} onSave={(n) => savePrize(lastPrize.id, n || 0)} />
+                      <span>฿</span>
+                    </div>
                   </div>
                   <input
                     className="field num w-20 px-2 py-1 text-xs"
@@ -398,6 +467,7 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
               )}
               {!regular.length && !lastPrize && <div className="text-sm text-muted">กระดานนี้ยังไม่มีรางวัล</div>}
             </div>
+            {priceErr && <p className="text-xs text-hit">{priceErr}</p>}
             <p className="text-xs text-muted">กด 📷 เพื่อใส่รูปการ์ด (ค้นจากคลังรูปของร้านหรืออัปโหลดใหม่) · ช่อง POP เว้นว่างได้</p>
           </div>
         </div>
@@ -436,5 +506,35 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
         />
       )}
     </div>
+  );
+}
+
+/** A number box that saves when you leave it or press Enter (only if the number changed). */
+function NumBox({ value, onSave, className = "", placeholder }: { value: number | null; onSave: (n: number | null) => Promise<void> | void; className?: string; placeholder?: string }) {
+  const [t, setT] = useState(value == null ? "" : String(value));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setT(value == null ? "" : String(value)), [value]);
+  const commit = async () => {
+    const clean = t.replace(/[^\d]/g, "");
+    const n = clean ? Number(clean) : null;
+    if (n === value) return setT(value == null ? "" : String(value));
+    setSaving(true);
+    try {
+      await onSave(n);
+    } catch {
+      setT(value == null ? "" : String(value));
+    }
+    setSaving(false);
+  };
+  return (
+    <input
+      className={`field num px-2 py-1 text-xs ${saving ? "opacity-50" : ""} ${className}`}
+      inputMode="numeric"
+      placeholder={placeholder}
+      value={t ? Number(t.replace(/[^\d]/g, "") || 0).toLocaleString() : ""}
+      onChange={(e) => setT(e.target.value.replace(/[^\d]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+    />
   );
 }
