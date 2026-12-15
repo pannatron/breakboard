@@ -4,6 +4,8 @@ export type Promo = { sp: number; price: number; label?: string };
 
 export type Board = {
   id: number;
+  /** Whose board: "admin" (the owner) or a staff name. */
+  owner?: string;
   name: string;
   /** draft = poster being prepared, not selling yet. */
   status: "open" | "closed" | "draft";

@@ -2,12 +2,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { baht } from "@/lib/calc";
-import { api, BalanceBadge, Empty, renamePlayerFlow, thaiDate } from "@/components/ui";
+import { api, BalanceBadge, Empty, renamePlayerFlow, thaiDate, useRole } from "@/components/ui";
 
-type P = { id: number; name: string; contact: string | null; spent: number; sp: number; turns: number; boards: number; net: number; owed: number; last_at: string | null };
+type P = { id: number; name: string; owner?: string; contact: string | null; spent: number; sp: number; turns: number; boards: number; net: number; owed: number; last_at: string | null };
 
 export default function PlayersPage() {
   const [rows, setRows] = useState<P[] | null>(null);
+  const { isAdmin } = useRole();
   const [q, setQ] = useState("");
   const [onlyOwed, setOnlyOwed] = useState(false);
   const [rev, setRev] = useState(0);
@@ -48,6 +49,7 @@ export default function PlayersPage() {
                   <td>
                     <Link href={`/players/${p.id}`} className="font-medium hover:text-gold">
                       {p.name}
+                      {isAdmin && p.owner && p.owner !== "admin" && <span className="ml-1.5 rounded bg-sky-700/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">{p.owner}</span>}
                     </Link>
                     <button
                       className="ml-2 text-xs text-muted hover:text-gold"

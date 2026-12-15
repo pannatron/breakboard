@@ -133,7 +133,10 @@ function DeleteBoard({ item: { board, stats }, onClose, onDone }: { item: Item; 
       <div className="card w-full max-w-md space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-lg font-semibold text-hit">ลบกระดานนี้?</h2>
         <div className="rounded-xl border border-line bg-panel2 p-3">
-          <div className="font-semibold">{board.name}</div>
+          <div className="font-semibold">
+            {board.name}
+            <OwnerTag owner={board.owner} />
+          </div>
           <div className="num mt-1 text-sm text-muted">
             ขายแล้ว {stats.soldSp}/{board.total_sp} SP · ค่าจุ่มรวม {baht(stats.revenue)}
           </div>
@@ -170,7 +173,10 @@ function BoardCard({ item: { board, stats }, onDelete }: { item: Item; onDelete:
     <Link href={`/boards/${board.id}`} className="block flex-1 p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="font-semibold">{board.name}</div>
+          <div className="font-semibold">
+            {board.name}
+            <OwnerTag owner={board.owner} />
+          </div>
           <div className="text-xs text-muted">
             {baht(board.price_per_sp)}/SP · เริ่ม {thaiDate(board.created_at, false)}
           </div>
@@ -242,7 +248,10 @@ function DraftCard({ item: { board }, onDelete, onLaunched }: { item: Item; onDe
     <div className="card flex flex-col border-dashed">
       <Link href={`/boards/${board.id}/poster`} className="block flex-1 p-4">
         <div className="flex items-start justify-between gap-2">
-          <div className="font-semibold">{board.name}</div>
+          <div className="font-semibold">
+            {board.name}
+            <OwnerTag owner={board.owner} />
+          </div>
           <span className="rounded-full border border-gold/50 bg-gold/10 px-2 py-0.5 text-xs text-gold">ร่าง</span>
         </div>
         <div className="num mt-1 text-xs text-muted">
@@ -262,4 +271,11 @@ function DraftCard({ item: { board }, onDelete, onLaunched }: { item: Item; onDe
       </div>
     </div>
   );
+}
+
+/** Whose board it is, shown when the owner looks at a staff account's boards. */
+function OwnerTag({ owner }: { owner?: string }) {
+  const { isAdmin } = useRole();
+  if (!isAdmin || !owner || owner === "admin") return null;
+  return <span className="ml-2 rounded bg-sky-700/70 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-white">{owner}</span>;
 }

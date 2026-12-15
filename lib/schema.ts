@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS players (
   note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS players_name_lower ON players(lower(name));
+-- (The old one-name-per-shop index players_name_lower is dropped below: names are unique per owner.)
 
 CREATE TABLE IF NOT EXISTS turns (
   id SERIAL PRIMARY KEY,
@@ -121,4 +121,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   detail JSONB
 );
 CREATE INDEX IF NOT EXISTS audit_logs_at ON audit_logs(at DESC);
+
+-- Each staff account keeps its own boards, players (with their payments) and log, like a separate
+-- shop; everything made before this belongs to the owner ("admin"). A player name is unique per owner.
+ALTER TABLE boards ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
+ALTER TABLE players ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin';
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor TEXT;
+DROP INDEX IF EXISTS players_name_lower;
+CREATE UNIQUE INDEX IF NOT EXISTS players_owner_name_lower ON players(owner, lower(name));
+CREATE INDEX IF NOT EXISTS boards_owner ON boards(owner);
+CREATE INDEX IF NOT EXISTS audit_logs_owner ON audit_logs(owner, id DESC);
 `;

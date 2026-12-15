@@ -40,10 +40,11 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
   }, [id]);
 
   const loadPlayers = useCallback(() => {
-    api<{ name: string }[]>("/api/players")
+    // This board's owner's customers (each staff account keeps its own list).
+    api<{ name: string }[]>(`/api/players?board=${id}`)
       .then((ps) => setPlayers(ps.map((p) => p.name)))
       .catch(() => {});
-  }, []);
+  }, [id]);
 
   useEffect(() => {
     load();

@@ -1,5 +1,6 @@
 import { handle } from "@/lib/api";
 import { playerReportToken } from "@/lib/auth";
+import { assertOwnPlayer } from "@/lib/data";
 
 function origin(req: Request) {
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
@@ -16,9 +17,13 @@ export async function GET(req: Request) {
     if (sp.get("players")) {
       const ids = sp.get("players")!.split(",").map(Number).filter(Boolean);
       const links: Record<number, string> = {};
-      for (const id of ids) links[id] = `${base}/r/${await playerReportToken(id, month)}`;
+      for (const id of ids) {
+        await assertOwnPlayer(id);
+        links[id] = `${base}/r/${await playerReportToken(id, month)}`;
+      }
       return { links };
     }
+    await assertOwnPlayer(Number(sp.get("player")));
     const token = await playerReportToken(Number(sp.get("player")), month);
     return { url: `${base}/r/${token}` };
   });

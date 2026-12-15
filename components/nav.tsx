@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import { LangSwitch, type Lang } from "./i18n";
 
 const LINKS = [
@@ -40,7 +41,8 @@ export function Nav({ lang = "th" }: { lang?: Lang }) {
           ))}
         </nav>
         )}
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {!bare && <WhoSwitch />}
           <LangSwitch lang={lang} />
         </div>
         {!bare && (
@@ -58,5 +60,38 @@ export function Nav({ lang = "th" }: { lang?: Lang }) {
       </div>
       <div className="ball-band" />
     </header>
+  );
+}
+
+/** The owner picks whose boards to look at; a staff account just sees its own name. */
+function WhoSwitch() {
+  const [c, setC] = useState<{ role: string | null; user: string | null; users?: string[]; view?: string } | null>(null);
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then(setC)
+      .catch(() => {});
+  }, []);
+  if (!c?.role) return null;
+  if (c.role !== "admin")
+    return <span className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white">บัญชี: {c.user}</span>;
+  if (!c.users || c.users.length < 2) return null;
+  return (
+    <select
+      className="rounded-md border-0 bg-black/25 px-2 py-1 text-xs text-white"
+      value={c.view || "all"}
+      title="ดูข้อมูลของบัญชีไหน"
+      onChange={(e) => {
+        document.cookie = `bb_view=${encodeURIComponent(e.target.value)}; path=/; max-age=31536000; samesite=lax`;
+        location.reload();
+      }}
+    >
+      <option value="all">ข้อมูล: ทุกบัญชี</option>
+      {c.users.map((u) => (
+        <option key={u} value={u}>
+          ข้อมูล: {u === "admin" ? "เจ้าของร้าน" : u}
+        </option>
+      ))}
+    </select>
   );
 }

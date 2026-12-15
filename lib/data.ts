@@ -1,4 +1,5 @@
 import { q, q1, type Row } from "./db";
+import { scope } from "./scope";
 import {
   boardStats,
   drawEconomics,
@@ -28,10 +29,35 @@ export async function audit(
   opts: { boardId?: number | null; playerId?: number | null; detail?: unknown } = {}
 ) {
   // Written in the background: the log is not worth a database round-trip on every save.
-  q(
-    `INSERT INTO audit_logs(action, board_id, player_id, summary, detail) VALUES ($1,$2,$3,$4,$5::jsonb)`,
-    [action, opts.boardId ?? null, opts.playerId ?? null, summary, JSON.stringify(opts.detail ?? null)]
-  ).catch((e) => console.error("audit log failed", e));
+  // The entry goes in the log of whoever owns the board (or the player), and records who did it.
+  scope()
+    .then((s) =>
+      q(
+        `INSERT INTO audit_logs(action, board_id, player_id, summary, detail, owner, actor)
+         VALUES ($1,$2,$3,$4,$5::jsonb, COALESCE((SELECT owner FROM boards WHERE id=$2),(SELECT owner FROM players WHERE id=$3),$6), $6)`,
+        [action, opts.boardId ?? null, opts.playerId ?? null, summary, JSON.stringify(opts.detail ?? null), s.me]
+      )
+    )
+    .catch((e) => console.error("audit log failed", e));
+}
+
+/* ---------------- Who may see what ---------------- */
+
+/** Staff may only touch their own boards; the owner (admin) may touch every board. */
+async function ownBoard(boardId: number) {
+  const s = await scope();
+  if (s.admin) return;
+  const b = await q1<{ owner: string }>(`SELECT owner FROM boards WHERE id=$1`, [boardId]);
+  if (!b || b.owner !== s.me) throw new AppError("ไม่พบกระดาน", 404);
+}
+
+/** Staff may only touch their own players. */
+export const assertOwnPlayer = (playerId: number) => ownPlayer(playerId);
+async function ownPlayer(playerId: number) {
+  const s = await scope();
+  if (s.admin) return;
+  const p = await q1<{ owner: string }>(`SELECT owner FROM players WHERE id=$1`, [playerId]);
+  if (!p || p.owner !== s.me) throw new AppError("ไม่พบผู้เล่น", 404);
 }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string));
@@ -82,9 +108,10 @@ export function validateBoardInput(b: BoardInput) {
 
 export async function createBoard(b: BoardInput) {
   validateBoardInput(b);
+  const owner = (await scope()).me;
   const row = await q1(
-    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11) RETURNING id`,
+    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status, owner)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12) RETURNING id`,
     [
       b.name.trim(),
       Math.round(b.price_per_sp),
@@ -97,6 +124,7 @@ export async function createBoard(b: BoardInput) {
       JSON.stringify(b.source ?? null),
       Math.max(1, Math.round(b.slots_per_row || 10)),
       b.status === "draft" ? "draft" : "open",
+      owner,
     ]
   );
   const id = row!.id as number;
@@ -119,6 +147,7 @@ export async function createBoard(b: BoardInput) {
 }
 
 export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardInput, "status">> & { status?: "open" | "closed"; poster?: Record<string, unknown> | null }) {
+  await ownBoard(id);
   const board = await q1(`SELECT * FROM boards WHERE id=$1`, [id]);
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
   // Poster settings are saved on their own (often, while the shop tweaks the design): no audit entry.
@@ -194,6 +223,7 @@ async function checkPrizeNumber(boardId: number, number: number, exceptPrizeId: 
 
 export async function addPrize(boardId: number, input: { number: number; name: string; value: number; photo_id?: number | null }) {
   if (!input.name?.trim()) throw new AppError("ใส่ชื่อรางวัล");
+  await ownBoard(boardId);
   await checkPrizeNumber(boardId, Number(input.number), null);
   const sort = await q1(`SELECT COALESCE(MAX(sort),0)::int + 1 AS s FROM prizes WHERE board_id=$1`, [boardId]);
   const row = await q1<{ id: number }>(
@@ -207,6 +237,7 @@ export async function addPrize(boardId: number, input: { number: number; name: s
 export async function deletePrize(prizeId: number) {
   const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
   if (!p) throw new AppError("ไม่พบรางวัล", 404);
+  await ownBoard(p.board_id);
   const drawn = await q1(`SELECT id FROM draws WHERE prize_id=$1 AND NOT voided`, [prizeId]);
   if (drawn) throw new AppError(`รางวัล "${p.name}" มีคนได้ไปแล้ว ลบไม่ได้ (ยกเลิกรายการจุ่มนั้นก่อน)`);
   await q(`UPDATE draws SET prize_id=NULL WHERE prize_id=$1`, [prizeId]);
@@ -216,6 +247,7 @@ export async function deletePrize(prizeId: number) {
 
 /** Deletes a board with its envelopes, turns, prizes and the payments recorded against it. */
 export async function deleteBoard(id: number) {
+  await ownBoard(id);
   const b = await q1(`SELECT * FROM boards WHERE id=$1`, [id]);
   if (!b) throw new AppError("ไม่พบกระดาน", 404);
   await q(`DELETE FROM payments WHERE board_id=$1`, [id]);
@@ -226,6 +258,7 @@ export async function deleteBoard(id: number) {
 export async function updatePrize(prizeId: number, patch: { name?: string; value?: number; number?: number; photo_id?: number | null }) {
   const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
   if (!p) throw new AppError("ไม่พบรางวัล", 404);
+  await ownBoard(p.board_id);
   if (patch.photo_id !== undefined) {
     await q(`UPDATE prizes SET photo_id=$1 WHERE id=$2`, [patch.photo_id ? Number(patch.photo_id) : null, prizeId]);
     if (patch.name == null && patch.value == null && patch.number == null) return;
@@ -248,6 +281,7 @@ export async function updatePrize(prizeId: number, patch: { name?: string; value
 }
 
 export async function loadBoard(id: number) {
+  await ownBoard(id);
   const [board, prizes, draws, turns] = await Promise.all([
     q1<Board>(`SELECT * FROM boards WHERE id=$1`, [id]),
     q<Prize>(`SELECT * FROM prizes WHERE board_id=$1 ORDER BY is_last_one, sort, id`, [id]),
@@ -265,12 +299,16 @@ export async function loadBoard(id: number) {
 }
 
 export async function listBoards() {
-  const boards = (await q<Board>(`SELECT * FROM boards ORDER BY status='open' DESC, id DESC`)).map(normalize);
+  const { view } = await scope();
+  const mine = view ? `WHERE owner=$1` : "";
+  const args = view ? [view] : [];
+  const inMine = view ? `AND board_id IN (SELECT id FROM boards WHERE owner=$1)` : "";
+  const boards = (await q<Board>(`SELECT * FROM boards ${mine} ORDER BY status='open' DESC, id DESC`, args)).map(normalize);
   if (!boards.length) return [];
   const [prizes, draws, turns] = await Promise.all([
-    q<Prize>(`SELECT * FROM prizes`),
-    q<Draw>(`SELECT * FROM draws WHERE NOT voided`),
-    q<Turn>(`SELECT * FROM turns WHERE NOT voided`),
+    q<Prize>(`SELECT * FROM prizes WHERE true ${inMine}`, args),
+    q<Draw>(`SELECT * FROM draws WHERE NOT voided ${inMine}`, args),
+    q<Turn>(`SELECT * FROM turns WHERE NOT voided ${inMine}`, args),
   ]);
   return boards.map((b) => ({
     board: b,
@@ -285,17 +323,18 @@ export async function listBoards() {
 
 /* ---------------- Players ---------------- */
 
-export async function findOrCreatePlayer(input: { id?: number | null; name?: string | null; contact?: string | null }) {
+/** A player in `owner`'s list (the board's owner): by id, or by name (made when new). */
+export async function findOrCreatePlayer(input: { id?: number | null; name?: string | null; contact?: string | null }, owner: string) {
   if (input.id) {
-    const p = await q1(`SELECT * FROM players WHERE id=$1`, [input.id]);
+    const p = await q1(`SELECT * FROM players WHERE id=$1 AND owner=$2`, [input.id, owner]);
     if (!p) throw new AppError("ไม่พบผู้เล่น", 404);
     return p;
   }
   const name = (input.name || "").trim();
   if (!name) throw new AppError("กรุณาใส่ชื่อผู้เล่น");
-  const existing = await q1(`SELECT * FROM players WHERE lower(name)=lower($1)`, [name]);
+  const existing = await q1(`SELECT * FROM players WHERE owner=$2 AND lower(name)=lower($1)`, [name, owner]);
   if (existing) return existing;
-  const p = await q1(`INSERT INTO players(name, contact) VALUES ($1,$2) RETURNING *`, [name, input.contact || null]);
+  const p = await q1(`INSERT INTO players(name, contact, owner) VALUES ($1,$2,$3) RETURNING *`, [name, input.contact || null, owner]);
   await audit("player.create", `เพิ่มผู้เล่น "${name}"`, { playerId: p!.id });
   return p!;
 }
@@ -319,10 +358,11 @@ export type TurnInput = {
 export async function renamePlayer(id: number, rawName: string, opts: { merge?: boolean } = {}) {
   const name = (rawName || "").trim().replace(/\s+/g, " ");
   if (!name) throw new AppError("ใส่ชื่อใหม่");
-  const player = await q1<{ id: number; name: string }>(`SELECT id, name FROM players WHERE id=$1`, [id]);
+  await ownPlayer(id);
+  const player = await q1<{ id: number; name: string; owner: string }>(`SELECT id, name, owner FROM players WHERE id=$1`, [id]);
   if (!player) throw new AppError("ไม่พบผู้เล่น", 404);
   if (player.name === name) return { id, name, merged: false };
-  const other = await q1<{ id: number; name: string }>(`SELECT id, name FROM players WHERE lower(name)=lower($1) AND id<>$2`, [name, id]);
+  const other = await q1<{ id: number; name: string }>(`SELECT id, name FROM players WHERE owner=$3 AND lower(name)=lower($1) AND id<>$2`, [name, id, player.owner]);
   if (!other) {
     await q(`UPDATE players SET name=$1 WHERE id=$2`, [name, id]);
     await audit("player.rename", `แก้ชื่อ ${player.name} → ${name}`, { playerId: id, detail: { from: player.name, to: name } });
@@ -377,7 +417,7 @@ export async function createTurn(input: TurnInput) {
     seenNumbers.add(number);
   });
 
-  const player = await findOrCreatePlayer(input.player);
+  const player = await findOrCreatePlayer(input.player, board.owner || "admin");
   // Deals are counted on everything this player has drawn on this board (play now, settle later).
   const prevSp = live.filter((d) => d.player_id === player.id).length;
   // Opening promo: the board's first early_sp SP (in the order they were sold).
@@ -462,6 +502,7 @@ export async function voidTurn(turnId: number, reason?: string) {
     [turnId]
   );
   if (!t) throw new AppError("ไม่พบรายการ", 404);
+  await ownBoard(t.board_id);
   if (t.voided) return;
   await q(`UPDATE draws SET voided=true WHERE turn_id=$1`, [turnId]);
   await q(`UPDATE turns SET voided=true WHERE id=$1`, [turnId]);
@@ -518,6 +559,7 @@ export async function recomputeBoard(boardId: number) {
 /** Set a player's extra discount on a board (total, in baht). It is kept on their latest turn. */
 export async function setDiscount(boardId: number, playerId: number, amount: number) {
   const value = Math.max(0, Math.round(Number(amount) || 0));
+  await ownBoard(boardId);
   const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
   const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
@@ -556,6 +598,8 @@ export async function setDiscount(boardId: number, playerId: number, amount: num
 export async function addPayment(input: { playerId: number; boardId?: number | null; amount: number; method?: string | null; note?: string | null }) {
   const amount = Math.round(Number(input.amount));
   if (!amount) throw new AppError("ใส่จำนวนเงิน");
+  await ownPlayer(input.playerId);
+  if (input.boardId) await ownBoard(input.boardId);
   const player = await q1(`SELECT * FROM players WHERE id=$1`, [input.playerId]);
   if (!player) throw new AppError("ไม่พบผู้เล่น", 404);
   const row = await q1(`INSERT INTO payments(player_id, board_id, amount, method, note) VALUES ($1,$2,$3,$4,$5) RETURNING id`, [
@@ -576,6 +620,7 @@ export async function addPayment(input: { playerId: number; boardId?: number | n
 export async function voidPayment(id: number) {
   const p = await q1(`SELECT pm.*, pl.name FROM payments pm JOIN players pl ON pl.id=pm.player_id WHERE pm.id=$1`, [id]);
   if (!p) throw new AppError("ไม่พบรายการชำระ", 404);
+  await ownPlayer(p.player_id);
   await q(`UPDATE payments SET voided=true WHERE id=$1`, [id]);
   await audit("payment.void", `ยกเลิกรายการชำระของ ${p.name} (${Number(p.amount).toLocaleString()} บาท)`, {
     boardId: p.board_id,
@@ -590,6 +635,7 @@ export async function voidPayment(id: number) {
  * owed > 0: player still has to pay; owed < 0: shop has to pay the player.
  */
 export async function boardLedger(boardId: number) {
+  await ownBoard(boardId);
   const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [boardId]);
   const per = perRow(board || { slots_per_row: 10 });
   const [players, draws, paymentRows] = await Promise.all([
@@ -667,6 +713,7 @@ export async function boardLedger(boardId: number) {
 export async function updateDrawResolution(drawId: number, resolution: Resolution, sellbackPct?: number | null) {
   const d = await q1(`SELECT * FROM draws WHERE id=$1`, [drawId]);
   if (!d) throw new AppError("ไม่พบรายการ", 404);
+  await ownBoard(d.board_id);
   if (d.voided) throw new AppError("รายการนี้ถูกยกเลิกแล้ว");
   const board = await q1<Board>(`SELECT * FROM boards WHERE id=$1`, [d.board_id]);
   const prize = d.prize_id ? await q1<Prize>(`SELECT * FROM prizes WHERE id=$1`, [d.prize_id]) : null;
@@ -736,6 +783,7 @@ export async function fillDraw(drawId: number, input: { slotNo: number; number: 
 /* ---------------- Summaries & reports ---------------- */
 
 export async function playerSummary(playerId: number, opts: { month?: string | null; boardId?: number | null } = {}) {
+  await ownPlayer(playerId);
   const player = await q1(`SELECT * FROM players WHERE id=$1`, [playerId]);
   if (!player) throw new AppError("ไม่พบผู้เล่น", 404);
   const cond: string[] = ["t.player_id=$1", "NOT t.voided"];
@@ -824,7 +872,23 @@ export async function playerSummary(playerId: number, opts: { month?: string | n
   };
 }
 
-export async function listPlayers(search?: string) {
+export async function listPlayers(search?: string, opts: { boardId?: number | null } = {}) {
+  // A board's page lists that board's owner's players; otherwise the players of whoever is viewing.
+  let owner = (await scope()).view;
+  if (opts.boardId) {
+    await ownBoard(opts.boardId);
+    owner = (await q1<{ owner: string }>(`SELECT owner FROM boards WHERE id=$1`, [opts.boardId]))?.owner ?? owner;
+  }
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (search) {
+    args.push(`%${search}%`);
+    where.push(`p.name ILIKE $${args.length}`);
+  }
+  if (owner) {
+    args.push(owner);
+    where.push(`p.owner=$${args.length}`);
+  }
   const rows = await q(
     `SELECT p.*,
        COALESCE(SUM(t.charged_amount) FILTER (WHERE NOT t.voided),0)::int AS spent,
@@ -838,21 +902,25 @@ export async function listPlayers(search?: string) {
          - COALESCE((SELECT SUM(payout) FROM draws d WHERE d.player_id=p.id AND NOT d.voided),0)
          - COALESCE((SELECT SUM(amount) FROM payments pm WHERE pm.player_id=p.id AND NOT pm.voided),0))::int AS owed
      FROM players p LEFT JOIN turns t ON t.player_id=p.id
-     ${search ? "WHERE p.name ILIKE $1" : ""}
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      GROUP BY p.id ORDER BY MAX(t.created_at) DESC NULLS LAST, p.name`,
-    search ? [`%${search}%`] : []
+    args
   );
   return rows.map((r) => ({ ...normalize(r), last_at: r.last_at ? iso(r.last_at) : null }));
 }
 
 export async function monthlyReport(month: string) {
   const r = monthRange(month);
+  // Only the boards (and players) of whoever is viewing; the owner may see everyone's together.
+  const { view } = await scope();
+  const ob = view ? `AND b.owner=$3` : "";
+  const args = view ? [r.start, r.end, view] : [r.start, r.end];
   const turns = (
     await q(
       `SELECT t.*, p.name AS player_name, b.name AS board_name FROM turns t
        JOIN players p ON p.id=t.player_id JOIN boards b ON b.id=t.board_id
-       WHERE NOT t.voided AND t.created_at >= $1 AND t.created_at < $2 ORDER BY t.id`,
-      [r.start, r.end]
+       WHERE NOT t.voided AND t.created_at >= $1 AND t.created_at < $2 ${ob} ORDER BY t.id`,
+      args
     )
   ).map(normalize);
   const draws = (
@@ -860,20 +928,24 @@ export async function monthlyReport(month: string) {
       `SELECT d.*, pr.name AS prize_name, pr.value AS prize_value, pr.number AS prize_number, pr.is_last_one, p.name AS player_name, b.name AS board_name
        FROM draws d JOIN turns t ON t.id=d.turn_id LEFT JOIN prizes pr ON pr.id=d.prize_id
        JOIN players p ON p.id=d.player_id JOIN boards b ON b.id=d.board_id
-       WHERE NOT d.voided AND t.created_at >= $1 AND t.created_at < $2 ORDER BY d.id`,
-      [r.start, r.end]
+       WHERE NOT d.voided AND t.created_at >= $1 AND t.created_at < $2 ${ob} ORDER BY d.id`,
+      args
     )
   ).map(normalize);
 
   const sum = (arr: Row[], k: string) => arr.reduce((s, x) => s + (Number(x[k]) || 0), 0);
-  const paymentsRows = await q(`SELECT amount FROM payments WHERE NOT voided AND created_at >= $1 AND created_at < $2`, [r.start, r.end]);
+  const paymentsRows = await q(
+    `SELECT amount FROM payments WHERE NOT voided AND created_at >= $1 AND created_at < $2 ${view ? `AND player_id IN (SELECT id FROM players WHERE owner=$3)` : ""}`,
+    args
+  );
   const received = paymentsRows.filter((p) => p.amount > 0).reduce((s, p) => s + p.amount, 0);
   const paidOut = paymentsRows.filter((p) => p.amount < 0).reduce((s, p) => s - p.amount, 0);
   const outstanding = await q1(
     `SELECT
-       (COALESCE((SELECT SUM(charged_amount) FROM turns WHERE NOT voided),0)
-        - COALESCE((SELECT SUM(payout) FROM draws WHERE NOT voided),0)
-        - COALESCE((SELECT SUM(amount) FROM payments WHERE NOT voided),0))::int AS owed`
+       (COALESCE((SELECT SUM(charged_amount) FROM turns WHERE NOT voided ${view ? "AND board_id IN (SELECT id FROM boards WHERE owner=$1)" : ""}),0)
+        - COALESCE((SELECT SUM(payout) FROM draws WHERE NOT voided ${view ? "AND board_id IN (SELECT id FROM boards WHERE owner=$1)" : ""}),0)
+        - COALESCE((SELECT SUM(amount) FROM payments WHERE NOT voided ${view ? "AND player_id IN (SELECT id FROM players WHERE owner=$1)" : ""}),0))::int AS owed`,
+    view ? [view] : []
   );
   const revenue = sum(turns, "charged_amount");
   const listRevenue = sum(turns, "list_amount");
@@ -954,6 +1026,11 @@ export async function monthlyReport(month: string) {
 export async function listLogs(opts: { boardId?: number; playerId?: number; limit?: number; before?: number }) {
   const cond: string[] = [];
   const params: unknown[] = [];
+  const { view } = await scope();
+  if (view) {
+    params.push(view);
+    cond.push(`owner=$${params.length}`);
+  }
   if (opts.boardId) {
     params.push(opts.boardId);
     cond.push(`board_id=$${params.length}`);
@@ -1007,6 +1084,7 @@ export async function cardPhotoData(id: number) {
  * nobody has drawn on the board, so no envelope already opened points at a number.
  */
 export async function renumberPrizes(boardId: number, numbers: Record<string, number>) {
+  await ownBoard(boardId);
   const board = await q1(`SELECT * FROM boards WHERE id=$1`, [boardId]);
   if (!board) throw new AppError("ไม่พบกระดาน", 404);
   const drawn = await q1(`SELECT id FROM draws WHERE board_id=$1 AND NOT voided LIMIT 1`, [boardId]);

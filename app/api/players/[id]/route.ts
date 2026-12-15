@@ -1,5 +1,5 @@
 import { handle, idParam } from "@/lib/api";
-import { playerSummary, renamePlayer } from "@/lib/data";
+import { assertOwnPlayer, playerSummary, renamePlayer } from "@/lib/data";
 import { q } from "@/lib/db";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -13,6 +13,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async () => {
     const id = await idParam(params);
+    await assertOwnPlayer(id);
     const { name, contact, note, merge } = await req.json();
     if (name) {
       const r = await renamePlayer(id, name, { merge: !!merge });
