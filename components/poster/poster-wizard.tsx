@@ -12,10 +12,13 @@ import Link from "next/link";
 import { api } from "@/components/ui";
 import { spreadNumbers } from "@/lib/calc";
 import { cropData } from "@/components/board/crop-from-photo";
-import { shrinkImage } from "@/components/board/card-db-dialogs";
+import { Modal, searchTextFor, shrinkImage } from "@/components/board/card-db-dialogs";
 import { findPicture } from "@/lib/find-picture";
+import { WebImageSearch } from "@/components/board/web-image-search";
+import { CardDbSearch } from "@/components/board/card-db-search";
+import { cardImageData, cardLabel, type DbCard } from "@/lib/carddb";
 
-type Pic = { data: string; from: "db" | "web" | "photo" | "upload"; note?: string };
+type Pic = { data: string; from: "db" | "web" | "photo" | "upload" | "picked"; note?: string };
 type Item = {
   key: number;
   name: string;
@@ -59,6 +62,8 @@ export function PosterWizard() {
   const [name, setName] = useState("POKEMON HITS PSA 10");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [choosing, setChoosing] = useState<number | null>(null);
 
   useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), [photos]);
 
@@ -106,7 +111,7 @@ export function PosterWizard() {
 
   const plan = async () => {
     setErr("");
-    setBusy("🤖 AI กำลังดูการ์ดและจัดรายการ... (ราว 15-40 วินาที)");
+    setThinking(true);
     try {
       // A smaller copy of each photo is plenty for finding slabs and reading labels.
       const small = photos.map((_, i) => {
@@ -157,7 +162,7 @@ export function PosterWizard() {
     } catch (e) {
       setErr((e as Error).message);
     }
-    setBusy("");
+    setThinking(false);
   };
 
   const set = (key: number, patch: Partial<Item>) => setItems((x) => x.map((y) => (y.key === key ? { ...y, ...patch } : y)));
@@ -246,6 +251,7 @@ export function PosterWizard() {
     }
   };
 
+  if (step === 1 && thinking) return <Thinking photos={photos.length} />;
   if (step === 1)
     return (
       <div className="space-y-5">
@@ -384,8 +390,34 @@ export function PosterWizard() {
         >
           ＋ เพิ่มการ์ด
         </button>
-        {looking > 0 && <span className="text-xs text-gold">กำลังหารูปการ์ด... เหลือ {looking} ใบ</span>}
       </div>
+      {looking > 0 && (
+        <div className="card flex items-center gap-3 p-3 text-sm">
+          <div className="bb-ball shrink-0" style={{ width: 30, height: 30, boxShadow: "0 0 0 2px #111" }} />
+          <div className="flex-1 space-y-1.5">
+            <div>
+              กำลังหารูปการ์ด… ได้แล้ว {items.length - looking}/{items.length} ใบ
+            </div>
+            <div className="bb-bar">
+              <span style={{ width: `${((items.length - looking) / Math.max(1, items.length)) * 100}%` }} />
+            </div>
+          </div>
+        </div>
+      )}
+      {choosing != null && (() => {
+        const it = items.find((x) => x.key === choosing);
+        if (!it) return null;
+        return (
+          <PicChooser
+            item={it}
+            onClose={() => setChoosing(null)}
+            onPick={(pic) => {
+              set(it.key, pic.from === "photo" ? { use: "crop" } : { upload: pic, use: "upload" });
+              setChoosing(null);
+            }}
+          />
+        );
+      })()}
 
       <div className="space-y-2">
         {items.map((it, i) => {
@@ -404,7 +436,7 @@ export function PosterWizard() {
                   )}
                 </div>
                 <div className="text-center text-[10px] leading-tight text-muted">
-                  {it.found === undefined ? "กำลังหา..." : pic?.from === "db" ? "ฐานข้อมูล" : pic?.from === "web" ? `เว็บ · ${pic.note}` : pic?.from === "photo" ? <span className="text-hit">ไม่เจอรูป · ใช้รูปถ่าย</span> : pic?.from === "upload" ? "รูปที่อัปโหลด" : ""}
+                  {it.found === undefined ? "กำลังหา..." : pic?.from === "db" ? "ฐานข้อมูล" : pic?.from === "web" ? `เว็บ · ${pic.note}` : pic?.from === "photo" ? <span className="text-hit">ไม่เจอรูป · ใช้รูปถ่าย</span> : pic?.from === "upload" ? "รูปที่อัปโหลด" : pic?.from === "picked" ? `เลือกเอง${pic.note ? ` · ${pic.note}` : ""}` : ""}
                 </div>
               </div>
               <div className="min-w-[14rem] flex-1 space-y-1.5">
@@ -434,8 +466,11 @@ export function PosterWizard() {
                       {it.use === "crop" ? "ใช้รูปที่หาเจอ" : "ใช้รูปถ่ายจริงแทน"}
                     </button>
                   )}
+                  <button className="btn-gold px-2 py-0.5" disabled={!it.name.trim()} onClick={() => setChoosing(it.key)}>
+                    🖼 เลือกรูปอื่น
+                  </button>
                   <button className="btn-ghost px-2 py-0.5" disabled={it.found === undefined || !it.name.trim()} onClick={() => lookFor(it.key, { ...it, searchJa: it.searchJa || it.name })}>
-                    🔎 หารูปใหม่
+                    🔎 หาอัตโนมัติอีกครั้ง
                   </button>
                   <label className="btn-ghost cursor-pointer px-2 py-0.5">
                     ⬆ อัปโหลดรูป
@@ -482,5 +517,87 @@ export function PosterWizard() {
         </button>
       </div>
     </div>
+  );
+}
+
+/** While the AI reads the photos: a big rolling ball, the step it's on and how long it has taken. */
+function Thinking({ photos }: { photos: number }) {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSec((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const steps = photos
+    ? ["ส่งรูปให้ AI", "หาการ์ดทุกใบในรูป", "อ่านป้าย PSA (ชื่อ ปี เลขการ์ด)", "ตั้งชื่อรางวัลและคำค้นรูป", "ใส่เลขรางวัล ราคา และ LAST ONE ตามที่บอก"]
+    : ["ส่งรายการให้ AI", "แยกการ์ดทีละใบ", "ตั้งชื่อรางวัลและคำค้นรูป", "ใส่เลขรางวัล ราคา และ LAST ONE ตามที่บอก"];
+  const at = Math.min(steps.length - 1, Math.floor(sec / 8));
+  return (
+    <div className="card mx-auto mt-6 flex max-w-lg flex-col items-center gap-5 p-8 text-center" aria-live="polite">
+      <div className="bb-ball" />
+      <div>
+        <div className="text-xl font-bold">🤖 AI กำลังดูการ์ดและจัดรายการ</div>
+        <div className="mt-1 text-sm text-muted">ปกติใช้ 30-60 วินาที · ผ่านไปแล้ว {sec} วินาที</div>
+      </div>
+      <ol className="w-full space-y-1.5 text-left text-sm">
+        {steps.map((s, i) => (
+          <li key={s} className={i < at ? "text-emerald-300" : i === at ? "font-semibold text-gold" : "text-muted"}>
+            {i < at ? "✓" : i === at ? "●" : "○"} {s}
+          </li>
+        ))}
+      </ol>
+      {sec > 75 && <p className="text-xs text-muted">นานกว่าปกติหน่อย รูปใหญ่หรือการ์ดเยอะจะใช้เวลานานขึ้น ยังทำงานอยู่ครับ</p>}
+    </div>
+  );
+}
+
+/** Pick a different picture for one card: web results, the card database, or the shop's own photo. */
+function PicChooser({ item, onClose, onPick }: { item: Item; onClose: () => void; onPick: (p: Pic) => void }) {
+  const [tab, setTab] = useState<"web" | "db">("web");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const fromDb = async (c: DbCard) => {
+    setBusy("กำลังดึงรูปการ์ด...");
+    setErr("");
+    try {
+      onPick({ data: await cardImageData(c), from: "picked", note: cardLabel(c) });
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy("");
+  };
+  return (
+    <Modal title={`เลือกรูป: ${item.name}`} onClose={onClose}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1 rounded-lg bg-panel2 p-1 text-sm">
+          {(
+            [
+              ["web", "🌐 รูปจากเว็บ"],
+              ["db", "🔎 ฐานข้อมูลการ์ด"],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} className={`rounded-md px-3 py-1 ${tab === k ? "bg-gold font-semibold text-ink" : ""}`} onClick={() => setTab(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {item.crop && (
+          <button className="btn-ghost flex items-center gap-2 px-2 py-1 text-xs" onClick={() => onPick(item.crop!)}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={item.crop.data} alt="" className="h-8 w-auto rounded" />
+            ใช้รูปถ่ายจริง
+          </button>
+        )}
+      </div>
+      {err && <p className="text-sm text-hit">{err}</p>}
+      {tab === "web" ? (
+        <WebImageSearch
+          initial={item.searchJa || item.name}
+          busy={busy}
+          onPick={async (b) => onPick({ data: await shrinkImage(b), from: "picked", note: "เว็บ" })}
+        />
+      ) : (
+        <CardDbSearch initial={searchTextFor(item.name)} busy={busy} pickLabel="ใช้รูปนี้" onPick={fromDb} />
+      )}
+    </Modal>
   );
 }
