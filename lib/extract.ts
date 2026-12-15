@@ -73,7 +73,7 @@ export function aiProvider(): "gemini" | "anthropic" | null {
   return null;
 }
 
-function parseJsonLoose(text: string): unknown {
+export function parseJsonLoose(text: string): unknown {
   const t = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
   try {
     return JSON.parse(t);
@@ -85,11 +85,15 @@ function parseJsonLoose(text: string): unknown {
 }
 
 let geminiModelCache: string | null = null;
+const fullFlashCache: { name: string | null } = { name: null };
 
-/** Newest stable Flash model that supports generateContent for this API key. */
+/** Newest stable Flash model that supports generateContent for this API key.
+ * preferLite=false asks for regular Flash (better at finding where things are in a photo). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function pickGeminiModel(ai: any): Promise<string> {
-  if (geminiModelCache) return geminiModelCache;
+export async function pickGeminiModel(ai: any, preferLiteArg?: boolean): Promise<string> {
+  if (preferLiteArg === false) {
+    if (fullFlashCache.name) return fullFlashCache.name;
+  } else if (geminiModelCache) return geminiModelCache;
   const names: string[] = [];
   const pager = await ai.models.list();
   for await (const m of pager) {
@@ -100,10 +104,11 @@ async function pickGeminiModel(ai: any): Promise<string> {
   const flash = names.filter((n) => /flash/.test(n) && !/image|tts|audio|live|embedding/.test(n));
   const stable = flash.filter((n) => !/preview|exp/.test(n));
   // Flash-Lite answers much faster and reads poster numbers fine; GEMINI_PREFER=full picks regular Flash.
-  const preferLite = (process.env.GEMINI_PREFER || "lite") !== "full";
+  const preferLite = preferLiteArg ?? (process.env.GEMINI_PREFER || "lite") !== "full";
   const lite = (n: string) => Number(/lite/.test(n) !== preferLite);
   const pool = (stable.length ? stable : flash).sort((a, b) => lite(a) - lite(b) || ver(b) - ver(a));
   if (!pool.length) throw new Error("ไม่พบรุ่น Gemini Flash ที่ key นี้ใช้ได้ ลองตั้ง GEMINI_MODEL ในไฟล์ .env เอง");
+  if (preferLiteArg === false) return (fullFlashCache.name = pool[0]);
   geminiModelCache = pool[0];
   console.log("[breakboard] Gemini model:", geminiModelCache);
   return geminiModelCache;

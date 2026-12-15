@@ -157,35 +157,22 @@ a.card:hover { transform: translateY(-3px); border-color: var(--color-gold); box
   animation: bb-float 14s ease-in-out infinite;
   transition: opacity 0.35s, box-shadow 0.35s;
 }
-/* The card under the pointer: comes forward, tilts toward the pointer, light follows it */
-.bg-depth:has(.is-hot) { z-index: 5; }
+/* The card under the mouse: a little brighter, with a soft light that follows the mouse */
 .bg-card.is-hot {
-  opacity: 0.95;
-  animation-play-state: paused;
-  transform: rotate(var(--rot)) perspective(700px) rotateY(calc(var(--tx, 0) * 22deg)) rotateX(calc(var(--ty, 0) * -22deg)) scale(1.1);
-  transition: opacity 0.25s, transform 0.12s ease-out, box-shadow 0.25s;
-  box-shadow: 0 0 0 3px var(--color-gold), 0 26px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(255, 207, 36, 0.35);
+  opacity: min(1, calc(var(--a, 0.3) + 0.25));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), 0 0 36px rgba(255, 220, 140, 0.3);
 }
-.bg-card.is-hot .bg-holo {
-  animation: none;
-  transform: none;
+.bg-card::after {
+  content: "";
+  position: absolute;
   inset: 0;
-  background:
-    radial-gradient(circle at calc(50% + var(--tx, 0) * 120%) calc(50% + var(--ty, 0) * 120%), rgba(255, 255, 255, 0.55), transparent 45%),
-    linear-gradient(calc(115deg + var(--tx, 0) * 60deg), transparent 30%, rgba(255, 170, 230, 0.3) 45%, rgba(150, 230, 255, 0.3) 55%, transparent 70%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s;
+  background: radial-gradient(circle at calc(50% + var(--tx, 0) * 100%) calc(50% + var(--ty, 0) * 100%), rgba(255, 255, 255, 0.4), transparent 50%);
+  mix-blend-mode: screen;
 }
-/* Opened large after a tap */
-.bg-zoom-card {
-  position: relative;
-  overflow: hidden;
-  max-height: 82vh;
-  border: 8px solid #f4f6fc;
-  border-radius: 16px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7), 0 0 60px rgba(255, 207, 36, 0.25);
-  animation: bb-pop 0.35s ease-out;
-}
-.bg-zoom-card img { display: block; max-height: calc(82vh - 16px); max-width: 88vw; object-fit: contain; }
-.bg-zoom-card .bg-holo { animation-duration: 4s; }
+.bg-card.is-hot::after { opacity: 1; }
 .bg-card img { width: 100%; height: 100%; object-fit: cover; animation: bb-fade 1.4s ease-out both; filter: saturate(1.1); }
 /* A foil glint that sweeps across each card now and then */
 .bg-holo {

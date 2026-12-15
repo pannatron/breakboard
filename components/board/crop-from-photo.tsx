@@ -66,6 +66,11 @@ export function CropFromPhoto({
   const [err, setErr] = useState("");
   const imgRef = useRef<HTMLImageElement>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  // AI: the shop's note, slabs the AI found but couldn't match, and the matches it isn't sure of.
+  const [hint, setHint] = useState("");
+  const [spare, setSpare] = useState<(Box & { label: string })[]>([]);
+  const [unsure, setUnsure] = useState<Record<number, string>>({});
+  const [aiMsg, setAiMsg] = useState("");
 
   useEffect(() => () => void (src && URL.revokeObjectURL(src)), [src]);
 
@@ -102,14 +107,79 @@ export function CropFromPhoto({
     const b = drag;
     start.current = null;
     setDrag(null);
-    if (!b || sel == null || b.w < 12 || b.h < 12) return;
-    setBoxes((x) => ({ ...x, [sel]: b }));
+    if (!b || sel == null) return;
+    let box: Box = b;
+    if (b.w < 12 || b.h < 12) {
+      // A click on a slab the AI found but couldn't match gives it to the selected prize.
+      const hit = spare.find((s) => b.x >= s.x && b.x <= s.x + s.w && b.y >= s.y && b.y <= s.y + s.h);
+      if (!hit) return;
+      box = { x: hit.x, y: hit.y, w: hit.w, h: hit.h };
+      setSpare((x) => x.filter((s) => s !== hit));
+    }
+    setBoxes((x) => ({ ...x, [sel]: box }));
+    setUnsure((u) => {
+      const n = { ...u };
+      delete n[sel];
+      return n;
+    });
     // Move on to the next prize that has no box yet.
     const i = list.findIndex((p) => p.id === sel);
     const next = [...list.slice(i + 1), ...list.slice(0, i)].find(
       (p) => !boxes[p.id] && p.id !== sel,
     );
     setSel(next?.id ?? null);
+  };
+
+  const findWithAi = async () => {
+    const im = imgRef.current;
+    if (!im) return;
+    setErr("");
+    setAiMsg("");
+    setBusy("🤖 AI กำลังหาการ์ดในรูปและอ่านป้าย... (ราว 10-30 วินาที)");
+    try {
+      // A smaller copy is plenty for finding slabs and reading labels.
+      const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(im.naturalWidth * k);
+      cv.height = Math.round(im.naturalHeight * k);
+      cv.getContext("2d")!.drawImage(im, 0, 0, cv.width, cv.height);
+      const r = await api<{ cards: { box: number[]; label: string; prize: string | null; sure: boolean }[] }>(`/api/card-db/locate`, {
+        method: "POST",
+        json: {
+          image: cv.toDataURL("image/jpeg", 0.88),
+          hint,
+          prizes: list.map((p) => ({ key: `p${p.id}`, label: label(p), name: p.name })),
+        },
+      });
+      const W = im.naturalWidth;
+      const H = im.naturalHeight;
+      const nb: Record<number, Box> = {};
+      const ns: Record<number, string> = {};
+      const sp: (Box & { label: string })[] = [];
+      for (const c of r.cards) {
+        const [y0, x0, y1, x1] = c.box;
+        const b = { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H };
+        const id = c.prize ? Number(c.prize.slice(1)) : NaN;
+        if (Number.isFinite(id)) {
+          nb[id] = b;
+          if (!c.sure) ns[id] = c.label;
+        } else sp.push({ ...b, label: c.label });
+      }
+      setBoxes(nb);
+      setUnsure(ns);
+      setSpare(sp);
+      const matched = Object.keys(nb).length;
+      setAiMsg(
+        `AI เจอการ์ด ${r.cards.length} ใบ จับคู่กับรางวัลได้ ${matched} ใบ` +
+          (Object.keys(ns).length ? ` · ไม่แน่ใจ ${Object.keys(ns).length} ใบ (กรอบสีส้ม)` : "") +
+          (sp.length ? ` · จับคู่ไม่ได้ ${sp.length} ใบ (กรอบเทา: เลือกรางวัลแล้วคลิกกรอบนั้น)` : "") +
+          " · ตรวจกรอบให้ถูกก่อนกดใส่รูป ใบไหนผิดให้กดชื่อรางวัลแล้วลากกรอบใหม่",
+      );
+      setSel(list.find((p) => !nb[p.id])?.id ?? null);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy("");
   };
 
   const save = async () => {
@@ -195,6 +265,21 @@ export function CropFromPhoto({
                 แสดงเฉพาะรางวัลที่ยังไม่มีรูป
               </label>
             </div>
+            <div className="space-y-2 rounded-lg border border-gold/40 bg-gold/5 p-2.5">
+              <textarea
+                className="field min-h-[3.2rem] w-full text-sm"
+                value={hint}
+                onChange={(e) => setHint(e.target.value)}
+                placeholder="บอก AI ได้ (ไม่บังคับ) เช่น แถวบนซ้ายไปขวาคือเบอร์ 1-5 · ใบล่างสุดตรงกลางคือ LAST ONE"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button className="btn-gold" disabled={!!busy || !list.length} onClick={findWithAi}>
+                  🤖 ให้ AI หาการ์ดและจับคู่รางวัล
+                </button>
+                <span className="text-xs text-muted">AI อ่านป้าย PSA แล้ววางกรอบให้ ตรวจ/แก้ก่อนบันทึก</span>
+              </div>
+              {aiMsg && <p className="text-xs text-gold">{aiMsg}</p>}
+            </div>
             <p className="text-sm">
               {selected ? (
                 <>
@@ -232,8 +317,9 @@ export function CropFromPhoto({
                   boxes[p.id] ? (
                     <div
                       key={p.id}
-                      className={`pointer-events-none absolute border-2 ${p.id === sel ? "border-gold" : "border-emerald-400"}`}
+                      className={`pointer-events-none absolute border-2 ${p.id === sel ? "border-gold" : unsure[p.id] != null ? "border-orange-400" : "border-emerald-400"}`}
                       style={pct(boxes[p.id])}
+                      title={unsure[p.id] || undefined}
                     >
                       <span className="absolute left-0 top-0 bg-black/75 px-1 text-[10px] font-bold text-white">
                         {label(p)}
@@ -241,6 +327,11 @@ export function CropFromPhoto({
                     </div>
                   ) : null,
                 )}
+                {spare.map((b, i) => (
+                  <div key={`s${i}`} className="pointer-events-none absolute border-2 border-dashed border-slate-400/80" style={pct(b)}>
+                    <span className="absolute left-0 top-0 bg-black/75 px-1 text-[10px] font-bold text-slate-200">?</span>
+                  </div>
+                ))}
                 {drag && (
                   <div
                     className="pointer-events-none absolute border-2 border-dashed border-gold bg-gold/10"
@@ -258,7 +349,7 @@ export function CropFromPhoto({
                   className={`rounded-full border px-2.5 py-1 text-xs ${p.id === sel ? "border-gold bg-gold/15 text-gold" : boxes[p.id] ? "border-emerald-400/70 text-emerald-300" : "border-line"}`}
                   title={p.name}
                 >
-                  {boxes[p.id] ? "✓ " : ""}
+                  {boxes[p.id] ? (unsure[p.id] != null ? "? " : "✓ ") : ""}
                   {label(p)}{" "}
                   <span className="text-muted">{p.name.slice(0, 18)}</span>
                 </button>
@@ -275,6 +366,9 @@ export function CropFromPhoto({
               onClick={() => {
                 setSrc(null);
                 setBoxes({});
+                setSpare([]);
+                setUnsure({});
+                setAiMsg("");
               }}
             >
               เปลี่ยนรูป

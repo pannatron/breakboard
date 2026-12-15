@@ -739,5 +739,12 @@ export const EN: Record<string, string> = {
   "ผล": "Result",
   "฿": "฿",
   "ใส่ได้ทั้งโปสเตอร์และรูปตารางรายการการ์ด/ราคา ระบบจะรวมข้อมูลให้: เลขรางวัลเอาจาก No. บนโปสเตอร์ ชื่อและราคาเอาจากตาราง": "You can add both the poster and a photo of the card/price table. The system merges them: prize numbers come from No. on the poster, names and prices from the table",
-  "ลากรูปมาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 รูป)": "Drag images here, click to choose files, or press Ctrl/⌘+V (up to 4 images)"
+  "ลากรูปมาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 รูป)": "Drag images here, click to choose files, or press Ctrl/⌘+V (up to 4 images)",
+  "🤖 ให้ AI หาการ์ดและจับคู่รางวัล": "🤖 Let AI find the cards and match prizes",
+  "AI อ่านป้าย PSA แล้ววางกรอบให้ ตรวจ/แก้ก่อนบันทึก": "AI reads the PSA labels and places the boxes; check/fix before saving",
+  "บอก AI ได้ (ไม่บังคับ) เช่น แถวบนซ้ายไปขวาคือเบอร์ 1-5 · ใบล่างสุดตรงกลางคือ LAST ONE": "Tell the AI (optional), e.g. top row left to right is No.1-5 · bottom middle is LAST ONE",
+  "🤖 AI กำลังหาการ์ดในรูปและอ่านป้าย... (ราว 10-30 วินาที)": "🤖 AI is finding the cards and reading labels... (about 10-30 seconds)",
+  "รูปนี้อาจไม่สวยบนโปสเตอร์": "This picture may not look good on the poster",
+  "เลือกรูปอื่น": "Pick another",
+  "ใส่รูปนี้ทั้งอย่างนั้น": "Use it anyway"
 };
