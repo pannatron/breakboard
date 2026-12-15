@@ -399,20 +399,22 @@ export async function createTurn(input: TurnInput) {
   input.draws.forEach((d, i) => {
     if (d.slotNo == null && d.number == null) return; // pending: keyed in later
     const row = `รายการที่ ${i + 1}`;
+    // The envelope is needed; the number is optional (no number = keyed in later, or never).
     for (const [label, v] of [
       ["ตำแหน่งซอง", d.slotNo],
       ["เลข", d.number],
     ] as const) {
+      if (label === "เลข" && v == null) continue;
       if (v == null || !Number.isInteger(v) || v < 1 || v > board.total_sp)
         throw new AppError(`${row}: ${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
     }
-    const slotNo = d.slotNo!, number = d.number!;
+    const slotNo = d.slotNo!, number = d.number;
     if (!board.allow_repeat) {
       if (usedSlots.has(slotNo) || seenSlots.has(slotNo)) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
-      if (usedNumbers.has(number) || seenNumbers.has(number)) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
+      if (number != null && (usedNumbers.has(number) || seenNumbers.has(number))) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
     }
     seenSlots.add(slotNo);
-    seenNumbers.add(number);
+    if (number != null) seenNumbers.add(number);
   });
 
   const player = await findOrCreatePlayer(input.player, board.owner || "admin");
@@ -434,7 +436,7 @@ export async function createTurn(input: TurnInput) {
     // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
     const rows: unknown[][] = input.draws.map((d) => {
       if (d.slotNo == null || d.number == null)
-        return [board.id, turnId, player.id, null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
+        return [board.id, turnId, player.id, d.slotNo ?? null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
       const prize = prizes.find((p) => !p.is_last_one && p.number === d.number) || null;
       const resolution: Resolution = prize
         ? d.resolution === "sellback"
@@ -733,24 +735,42 @@ export async function updateDrawResolution(drawId: number, resolution: Resolutio
   );
 }
 
-/** Key in the envelope and number for an SP that was bought earlier ("ซื้อก่อน คีย์เลขทีหลัง"). */
-export async function fillDraw(drawId: number, input: { slotNo: number; number: number; resolution?: Resolution | null }) {
+/**
+ * Key in the envelope and/or number for an SP that was saved without them
+ * ("ซื้อก่อน คีย์เลขทีหลัง", or an envelope saved without its number).
+ */
+export async function fillDraw(drawId: number, input: { slotNo?: number | null; number?: number | null; resolution?: Resolution | null }) {
   const d = await q1(`SELECT * FROM draws WHERE id=$1`, [drawId]);
   if (!d) throw new AppError("ไม่พบรายการ", 404);
   if (d.voided) throw new AppError("รายการนี้ถูกยกเลิกแล้ว");
   if (d.number != null) throw new AppError("ซองนี้คีย์เลขไปแล้ว");
   const { board, prizes, draws } = await loadBoard(d.board_id);
   const per = perRow(board);
-  const { slotNo, number } = input;
+  const slotNo = input.slotNo ?? (d.slot_no as number | null);
+  const number = input.number ?? null;
+  if (slotNo == null) throw new AppError("ใส่ซองที่");
   for (const [label, v] of [
     ["ตำแหน่งซอง", slotNo],
     ["เลข", number],
-  ] as const)
-    if (!Number.isInteger(v) || v < 1 || v > board.total_sp) throw new AppError(`${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
-  const live = draws.filter((x) => !x.voided && x.kind === "draw");
+  ] as const) {
+    if (label === "เลข" && v == null) continue;
+    if (!Number.isInteger(v) || v! < 1 || v! > board.total_sp) throw new AppError(`${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
+  }
+  const live = draws.filter((x) => !x.voided && x.kind === "draw" && x.id !== drawId);
   if (!board.allow_repeat) {
     if (live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
-    if (live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
+    if (number != null && live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
+  }
+  if (number == null) {
+    // Envelope only: the number stays open.
+    await q(`UPDATE draws SET slot_no=$1 WHERE id=$2`, [slotNo, drawId]);
+    const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
+    await audit("draw.fill", `${player?.name}: คีย์ ${slotLabel(slotNo, per)} (ยังไม่ใส่เลข) ที่ "${board.name}"`, {
+      boardId: board.id,
+      playerId: d.player_id,
+      detail: { drawId, slotNo },
+    });
+    return { hit: null };
   }
   const prize = prizes.find((p) => !p.is_last_one && p.number === number) || null;
   const wanted = input.resolution ?? d.resolution;

@@ -171,7 +171,7 @@ export function PlayerReport({ data, periodLabel, slips }: { data: Summary; peri
                     .filter((x) => x.turn_id === turn.id)
                     .map((x) => (
                       <div key={x.id} className={x.prize_id ? "text-hit" : "text-muted"}>
-                        {x.kind === "last_one" ? "LAST ONE" : x.number == null ? "ซื้อแล้ว · รอคีย์เลข" : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
+                        {x.kind === "last_one" ? "LAST ONE" : x.number == null ? (x.slot_no != null ? `${slotLabel(x.slot_no, x.slots_per_row || 10)} · ยังไม่ใส่เลข` : "ซื้อแล้ว · รอคีย์เลข") : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
                         {x.prize_name ? ` · ${x.prize_name}` : ""}{x.number != null || x.kind === "last_one" ? ` · ${resolutionLabel(!!x.prize_id, x.resolution)}` : ""}
                         {x.payout ? ` (+${fmt(x.payout)})` : ""}
                       </div>
