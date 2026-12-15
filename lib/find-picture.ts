@@ -30,7 +30,7 @@ async function fromDatabase(c: CardToFind): Promise<Found | null> {
 }
 
 type Hit = { title: string; source: string; thumb: string; image: string; fit?: string; small?: boolean; score?: number };
-export type Verdict = { candidate: number; sameCard: boolean; fullCard: boolean; score: number; why: string };
+export type Verdict = { candidate: number; sameCard: boolean; fullCard: boolean; clean?: boolean; score: number; why: string };
 
 async function search(q: string): Promise<Hit[] | null> {
   const r = await fetch(`/api/card-db/web-search?q=${encodeURIComponent(q)}`);
@@ -45,7 +45,7 @@ export async function judgePictures(name: string, hits: Hit[], reference?: strin
   const r = await fetch(`/api/card-db/pick-picture`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name, reference, candidates: hits.map((h) => ({ url: h.thumb, title: h.title, source: h.source })) }),
+    body: JSON.stringify({ name, reference, candidates: hits.map((h) => ({ url: h.image, thumb: h.thumb, title: h.title, source: h.source })) }),
   }).catch(() => null);
   if (!r?.ok) return null;
   return ((await r.json()) as { ranking?: Verdict[] }).ranking || null;
@@ -64,40 +64,63 @@ async function fetchCard(h: Hit) {
   return null;
 }
 
-async function fromWeb(c: CardToFind, reference?: string): Promise<Found | null> {
-  const q1 = (c.searchJa || `${c.searchEn} ${c.cardNumber}`).trim();
-  if (!q1) return null;
-  const first = await search(q1);
-  if (first === null) return null; // web search not set up
-  // A second wording when the first finds few usable pictures (costs one more search).
-  let hits = first.filter((h) => !h.small && h.fit !== "bg");
-  const q2 = [c.searchEn, c.cardNumber, c.year, c.cardLang === "ja" ? "japanese" : ""].filter(Boolean).join(" ");
-  if (hits.length < 8 && q2 && q2 !== q1) {
-    const more = ((await search(q2)) || []).filter((h) => !h.small && h.fit !== "bg");
-    const seen = new Set(hits.map((h) => h.image));
-    hits = [...hits, ...more.filter((h) => !seen.has(h.image))];
-  }
-  hits = hits.slice(0, 12);
-  if (!hits.length) return null;
+// Listings that show a sold-out picture instead of the card.
+const SOLD = /sold\s*out|売り切れ|品切れ|在庫なし|在庫切れ|完売/i;
 
-  // The AI looks at the pictures; without it, fall back to the size/shape rules.
-  const verdicts = await judgePictures(c.name, hits, reference);
-  if (verdicts) {
-    let small: Found | null = null;
+/** The search words to try, best first: each round costs one web search and one AI check. */
+function queriesFor(c: CardToFind): string[] {
+  const ja = c.searchJa.trim();
+  const jaNoNum = ja.replace(/\b\d{1,3}\s*\/\s*[\w-]+|#?\b\d{3}\b/g, "").replace(/\s+/g, " ").trim();
+  const en = [c.searchEn, c.cardNumber, c.year, c.cardLang === "ja" ? "japanese" : "", "pokemon card"].filter(Boolean).join(" ");
+  const qs = [ja, ja && `${ja} ポケモンカード`, en, jaNoNum && c.year ? `${jaNoNum} ${c.year} ポケモンカード` : ""];
+  return [...new Set(qs.map((q) => q.replace(/\s+/g, " ").trim()).filter(Boolean))];
+}
+
+/** Pictures from the card database that might be this card (the AI decides), as extra candidates. */
+async function databaseHits(c: CardToFind): Promise<Hit[]> {
+  const lang: CardLang = c.cardLang === "en" ? "en" : "ja";
+  const found = await searchCards(searchTextFor(c.name), lang, 8, { year: c.year }).catch(() => []);
+  return found
+    .filter((o) => o.full && o.thumb && !o.full.startsWith("/") && !o.thumb.startsWith("/"))
+    .slice(0, 4)
+    .map((o) => ({ title: `${o.name} ${o.setName || o.setId} #${o.localId}`, source: o.source === "official" ? "pokemon-card.com" : "ฐานข้อมูลการ์ด", thumb: o.thumb!, image: o.full! }));
+}
+
+async function fromWeb(c: CardToFind, reference?: string): Promise<Found | null> {
+  const queries = queriesFor(c);
+  if (!queries.length) return null;
+  const tried = new Set<string>();
+  let pool: Hit[] = await databaseHits(c);
+  let small: Found | null = null;
+  let aiWorks = true;
+  // Search, let the AI look, and keep going with other wordings until a clean picture of the same card turns up.
+  for (const q of queries) {
+    const res = await search(q);
+    if (res === null) break; // web search not set up
+    pool = [...pool, ...res.filter((h) => !h.small && h.fit !== "bg" && !SOLD.test(h.title))];
+    const batch = pool.filter((h) => !tried.has(h.image)).slice(0, 10);
+    pool = [];
+    if (!batch.length) continue;
+    batch.forEach((h) => tried.add(h.image));
+    const verdicts = aiWorks ? await judgePictures(c.name, batch, reference) : null;
+    if (!verdicts) {
+      // Without the AI, fall back to the size/shape rules on this batch.
+      aiWorks = false;
+      for (const h of batch.slice(0, 6)) {
+        const t = await fetchCard(h);
+        if (t && t.fit === "full" && !t.small) return { data: await shrinkImage(t.blob), from: "web", note: h.source };
+      }
+      continue;
+    }
     for (const v of verdicts.filter((x) => x.sameCard && x.fullCard).slice(0, 4)) {
-      const h = hits[v.candidate];
+      const h = batch[v.candidate];
       const t = h && (await fetchCard(h));
       if (!t) continue;
       const found: Found = { data: await shrinkImage(t.blob), from: "web", note: `AI ✓ ${h.source}` };
       if (t.fit === "full" && !t.small) return found;
       small ||= { ...found, note: `AI ✓ ${h.source} (รูปเล็ก)` };
     }
-    // Only a small picture of the right card: the shop's own photo is sharper, when there is one.
-    return reference ? null : small;
   }
-  for (const h of hits.slice(0, 6)) {
-    const t = await fetchCard(h);
-    if (t && t.fit === "full" && !t.small) return { data: await shrinkImage(t.blob), from: "web", note: h.source };
-  }
-  return null;
+  // Only a small picture of the right card: the shop's own photo is sharper, when there is one.
+  return reference ? null : small;
 }

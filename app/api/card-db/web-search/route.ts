@@ -34,6 +34,8 @@ export async function GET(req: Request) {
     if (fit === "full") score += 2;
     if (fit === "bg") score -= 2;
     if (small) score -= 3;
+    // Sold-out listings often show a "SOLD OUT" picture instead of the card.
+    if (/sold\s*out|売り切れ|品切れ|在庫なし|在庫切れ|完売/i.test(title)) score -= 6;
     return {
       title,
       page: String(x.url || ""),

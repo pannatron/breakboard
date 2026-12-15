@@ -18,17 +18,19 @@ const SCHEMA = {
           candidate: { type: "number" },
           same_card: { type: "boolean" },
           full_card: { type: "boolean" },
+          clean: { type: "boolean" },
           score: { type: "number" },
           why: { type: "string" },
         },
-        required: ["candidate", "same_card", "full_card", "score"],
+        required: ["candidate", "same_card", "full_card", "clean", "score"],
       },
     },
   },
   required: ["ranking"],
 };
 
-type Cand = { url: string; title?: string; source?: string };
+// url: the picture that would be saved (judged when small enough); thumb: the search's preview.
+type Cand = { url: string; thumb?: string; title?: string; source?: string };
 
 export async function POST(req: Request) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,21 +39,22 @@ export async function POST(req: Request) {
   const ref = body?.reference ? imagePart(body.reference) : null;
   const cands: Cand[] = (Array.isArray(body?.candidates) ? body.candidates : []).slice(0, 14).map((c: Cand) => ({
     url: String(c?.url || ""),
+    thumb: String(c?.thumb || ""),
     title: String(c?.title || "").slice(0, 120),
     source: String(c?.source || "").slice(0, 60),
   }));
   if (!name || !cands.length) return Response.json({ error: "ไม่มีรูปให้ตรวจ" }, { status: 400 });
 
-  // The search's small previews are enough to judge; fetch them all at once.
-  const imgs = await Promise.all(
-    cands.map(async (c) => {
-      const r = await safeFetchImage(c.url, 8000);
-      const type = r.ok ? r.type.split(";")[0].trim() : "";
-      // Only picture types the AI reads; very large files are skipped (the previews are small).
-      if (!r.ok || r.buf.byteLength > 1_500_000 || !/^image\/(jpeg|png|webp|heic|heif)$/.test(type)) return null;
-      return { inlineData: { mimeType: type, data: Buffer.from(r.buf).toString("base64") } } as Part;
-    }),
-  );
+  // Judge the picture that would actually be saved (shops swap in "SOLD OUT" pictures that the
+  // search preview may not show); the preview only when the full picture can't be fetched.
+  const get = async (u: string) => {
+    if (!u) return null;
+    const r = await safeFetchImage(u, 9000);
+    const type = r.ok ? r.type.split(";")[0].trim() : "";
+    if (!r.ok || r.buf.byteLength > 2_500_000 || !/^image\/(jpeg|png|webp|heic|heif)$/.test(type)) return null;
+    return { inlineData: { mimeType: type, data: Buffer.from(r.buf).toString("base64") } } as Part;
+  };
+  const imgs = await Promise.all(cands.map(async (c) => (await get(c.url)) || (await get(c.thumb || ""))));
   const parts: Part[] = [];
   if (ref) parts.push({ text: "REFERENCE: the shop's real card (cut from a photo of its PSA slab):" }, ref);
   const shown: number[] = [];
@@ -66,7 +69,8 @@ export async function POST(req: Request) {
 For every candidate, judge:
 - "same_card": true only if it is the SAME printing as ${ref ? "the REFERENCE" : "the card named above"}: same Pokémon and artwork, same set mark/symbol, same card number and language. A different artwork, an English or other-language printing of a Japanese card, a reprint with a different number or set, or a different variant (e.g. non-holo vs holo, regular vs full art) is NOT the same card.
 - "full_card": true only if the picture shows the whole card face, straight on, filling most of the picture: a scan or a clean flat photo. False for a slab photo with the label, a card on a table or in a hand, several cards, a cropped card, or a tiny/blurry picture.
-- "score": 0-100, how good it is as the poster picture (same_card and full_card matter most; then sharpness).
+- "clean": true only if the card's artwork and text are fully visible with nothing over them. False when the shop put anything on the card: a "SOLD OUT" / 売り切れ / 品切れ / 在庫なし / 完売 banner or stamp, a whited-out, greyed-out or faded card, a "NO IMAGE" / "画像準備中" placeholder, a big watermark or logo across the card, price tags or text boxes over the art.
+- "score": 0-100, how good it is as the poster picture (same_card, full_card and clean matter most; then sharpness).
 - "why": a few words.
 Return every candidate number you were shown, best first.`,
   });
@@ -81,7 +85,9 @@ Return every candidate number you were shown, best first.`,
       .map((r: any) => ({
         candidate: r.candidate as number,
         sameCard: !!r.same_card,
-        fullCard: !!r.full_card,
+        // A covered or faded card is no use on a poster even if it is the right one.
+        fullCard: !!r.full_card && r.clean !== false,
+        clean: r.clean !== false,
         score: Math.max(0, Math.min(100, Number(r.score) || 0)),
         why: String(r.why || "").slice(0, 120),
       }))
