@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, Badge, Empty, ErrorBox, thaiDate } from "@/components/ui";
 
-type User = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null };
+type User = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null; boards: number; players: number };
 type Shown = { name: string; password: string; isNew: boolean };
 
 export default function UsersPage() {
@@ -65,6 +65,12 @@ export default function UsersPage() {
   const toggle = (u: User) => {
     if (u.active && !confirm(`ปิดบัญชี ${u.name}?\nเข้าระบบไม่ได้จนกว่าจะเปิดใหม่ ข้อมูลกระดานและผู้เล่นของบัญชีนี้ยังอยู่ครบ`)) return;
     run(() => api(`/api/users/${encodeURIComponent(u.name)}`, { method: "PATCH", json: { active: !u.active } }).then(() => {}));
+  };
+
+  const remove = (u: User) => {
+    const data = u.boards || u.players ? `\n\nข้อมูลของบัญชีนี้ (${u.boards} กระดาน, ${u.players} ผู้เล่น) ยังอยู่ ไม่ถูกลบ: เจ้าของร้านดูได้ที่เมนู "ข้อมูล: ${u.name}" ด้านบน และถ้าสร้างบัญชีชื่อ ${u.name} ใหม่ ข้อมูลจะกลับไปอยู่กับบัญชีนั้น` : "";
+    if (!confirm(`ลบบัญชี ${u.name} ถาวร?\nเข้าระบบด้วยชื่อนี้ไม่ได้อีก เครื่องที่เข้าอยู่จะถูกให้ออก${data}`)) return;
+    run(() => api(`/api/users/${encodeURIComponent(u.name)}`, { method: "DELETE" }).then(() => {}));
   };
 
   const editNote = (u: User) => {
@@ -192,6 +198,9 @@ export default function UsersPage() {
                       </button>
                       <button className={`btn-ghost px-2 py-1 text-xs ${u.active ? "hover:text-hit" : "text-good"}`} disabled={busy} onClick={() => toggle(u)}>
                         {u.active ? "ปิดบัญชี" : "เปิดบัญชี"}
+                      </button>
+                      <button className="btn-ghost px-2 py-1 text-xs hover:border-hit hover:text-hit" disabled={busy} title="ลบบัญชีนี้ (ข้อมูลกระดาน/ผู้เล่นยังอยู่)" onClick={() => remove(u)}>
+                        🗑 ลบ
                       </button>
                     </div>
                   </td>

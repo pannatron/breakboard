@@ -12,7 +12,7 @@ export class UserError extends Error {
   }
 }
 
-export type UserRow = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null };
+export type UserRow = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null; boards: number; players: number };
 
 const NAME_RE = /^[a-z0-9_.-]{2,32}$/;
 const ITER = 120_000;
@@ -104,10 +104,28 @@ function envAccounts(): [string, string][] {
 }
 
 /** Accounts still listed in STAFF_ACCOUNTS but not in the database yet are added (with that password). */
+/** Accounts the owner deleted: never copied back in from STAFF_ACCOUNTS (kept in the settings table). */
+const DELETED_KEY = "users.deleted";
+async function deletedNames(): Promise<string[]> {
+  const r = await q1<{ value: string }>(`SELECT value FROM settings WHERE key=$1`, [DELETED_KEY]);
+  try {
+    return r ? (JSON.parse(r.value) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+async function setDeleted(name: string, deleted: boolean) {
+  const list = new Set(await deletedNames());
+  if (deleted) list.add(name);
+  else list.delete(name);
+  await q(`INSERT INTO settings(key, value, updated_at) VALUES ($1,$2,now()) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [DELETED_KEY, JSON.stringify([...list])]);
+}
+
 export function seedFromEnv() {
   g.__bbUsersSeeded ||= (async () => {
+    const gone = new Set(await deletedNames());
     for (const [name, pass] of envAccounts()) {
-      if (!NAME_RE.test(name) || !pass || name === "admin") continue;
+      if (!NAME_RE.test(name) || !pass || name === "admin" || gone.has(name)) continue;
       const has = await q1<{ pass_hash: string; pass_enc: string | null }>(`SELECT pass_hash, pass_enc FROM users WHERE name=$1`, [name]);
       // Copied in before passwords could be shown: add the readable copy if the password is still this one.
       if (has && !has.pass_enc && (await checkHash(pass, has.pass_hash))) await q(`UPDATE users SET pass_enc=$1 WHERE name=$2`, [await seal(pass), name]);
@@ -162,14 +180,21 @@ export async function checkLogin(rawName: string, password: string) {
 export async function listUsers(): Promise<UserRow[]> {
   await seedFromEnv();
   const rows = await q<Omit<UserRow, "password"> & { pass_enc: string | null }>(
-    `SELECT name, active, note, created_at, pw_changed_at, last_login_at, pass_enc FROM users ORDER BY active DESC, name`,
+    `SELECT u.name, u.active, u.note, u.created_at, u.pw_changed_at, u.last_login_at, u.pass_enc,
+       (SELECT count(*)::int FROM boards b WHERE b.owner=u.name) AS boards,
+       (SELECT count(*)::int FROM players p WHERE p.owner=u.name) AS players
+     FROM users u ORDER BY u.active DESC, u.name`,
   );
   return Promise.all(rows.map(async ({ pass_enc, ...r }) => ({ ...r, password: await unseal(pass_enc) })));
 }
 
+/** Accounts the owner can look at: every account, plus deleted ones that still have boards or players. */
 export async function userNames(): Promise<string[]> {
   await seedFromEnv();
-  return (await q<{ name: string }>(`SELECT name FROM users ORDER BY name`)).map((r) => r.name);
+  const rows = await q<{ name: string }>(
+    `SELECT name FROM users UNION SELECT owner FROM boards WHERE owner<>'admin' UNION SELECT owner FROM players WHERE owner<>'admin' ORDER BY name`,
+  );
+  return rows.map((r) => r.name);
 }
 
 /** New account. Without a password one is made up; it is returned so the owner can pass it on. */
@@ -178,6 +203,7 @@ export async function createUser(rawName: string, password?: string, note?: stri
   const name = checkName(rawName);
   const pass = password ? checkPassword(password) : randomPassword();
   if (await q1(`SELECT 1 FROM users WHERE name=$1`, [name])) throw new UserError(`มีบัญชี "${name}" อยู่แล้ว`);
+  await setDeleted(name, false);
   await q(`INSERT INTO users(name, pass_hash, pass_enc, note, pw_changed_at) VALUES ($1,$2,$3,$4,$5)`, [name, await hashPassword(pass), await seal(pass), note?.trim() || null, new Date().toISOString()]);
   forget(name);
   return { name, password: pass };
@@ -203,6 +229,18 @@ export async function changeOwnPassword(name: string, current: string, next: str
 export async function setActive(name: string, active: boolean) {
   const r = await q(`UPDATE users SET active=$1 WHERE name=$2 RETURNING name`, [active, name]);
   if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
+  forget(name);
+}
+
+/**
+ * Delete an account: it can't sign in any more (its open sessions end within seconds). Its boards,
+ * players, payments and log stay, under the same name, for the owner to look at ("ข้อมูล: <name>").
+ * Making an account with the same name later gives that data back to it.
+ */
+export async function deleteUser(name: string) {
+  const r = await q(`DELETE FROM users WHERE name=$1 RETURNING name`, [name]);
+  if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
+  await setDeleted(name, true);
   forget(name);
 }
 

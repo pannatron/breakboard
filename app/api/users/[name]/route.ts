@@ -1,7 +1,7 @@
 // Reset a password, close/reopen an account, or change its note (admin only).
 import { handle } from "@/lib/api";
 import { audit } from "@/lib/data";
-import { checkName, setActive, setNote, setPassword } from "@/lib/users";
+import { checkName, deleteUser, setActive, setNote, setPassword } from "@/lib/users";
 import { userCall } from "@/lib/users-api";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ name: string }> }) {
@@ -19,6 +19,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ name: 
         await audit("user.active", `${b.active ? "เปิด" : "ปิด"}บัญชี ${name}`);
       }
       if (typeof b?.note === "string") await setNote(name, b.note);
+      return { ok: true };
+    }),
+  );
+}
+
+export async function DELETE(_req: Request, { params }: { params: Promise<{ name: string }> }) {
+  return handle(() =>
+    userCall(async () => {
+      const name = checkName(decodeURIComponent((await params).name));
+      await deleteUser(name);
+      await audit("user.delete", `ลบบัญชีผู้ใช้ ${name} (ข้อมูลกระดาน/ผู้เล่นยังอยู่)`);
       return { ok: true };
     }),
   );
