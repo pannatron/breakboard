@@ -3,6 +3,8 @@
 // encrypted (AES-GCM, key from SESSION_SECRET) and shown only on the owner's page. The owner (admin) still signs in with ADMIN_PASSWORD.
 // Used by proxy.ts too, so it only depends on the database helper.
 import { q, q1 } from "./db";
+import { currentShop } from "./shop";
+import { shopInfo } from "./platform";
 
 export class UserError extends Error {
   status: number;
@@ -121,7 +123,8 @@ async function setDeleted(name: string, deleted: boolean) {
   await q(`INSERT INTO settings(key, value, updated_at) VALUES ($1,$2,now()) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()`, [DELETED_KEY, JSON.stringify([...list])]);
 }
 
-export function seedFromEnv() {
+export async function seedFromEnv() {
+  if ((await currentShop()) !== 1) return; // STAFF_ACCOUNTS was only ever for the original shop
   g.__bbUsersSeeded ||= (async () => {
     const gone = new Set(await deletedNames());
     for (const [name, pass] of envAccounts()) {
@@ -142,9 +145,9 @@ export function seedFromEnv() {
 
 const CACHE_MS = 15_000;
 
-function forget(name?: string) {
+async function forget(name?: string) {
   if (!g.__bbUserCache) return;
-  if (name) g.__bbUserCache.delete(name);
+  if (name) g.__bbUserCache.delete(`${await currentShop()}:${name}`);
   else g.__bbUserCache.clear();
 }
 
@@ -154,12 +157,13 @@ function forget(name?: string) {
  */
 export async function staffSessionOk(name: string, signedAt: number) {
   g.__bbUserCache ||= new Map();
-  let c = g.__bbUserCache.get(name);
+  const ck = `${await currentShop()}:${name}`;
+  let c = g.__bbUserCache.get(ck);
   if (!c || Date.now() - c.at > CACHE_MS) {
     await seedFromEnv();
     const r = await q1<{ active: boolean; changed: string }>(`SELECT active, pw_changed_at AS changed FROM users WHERE name=$1`, [name]);
     c = { active: !!r?.active, changed: r ? new Date(r.changed).getTime() : Infinity, at: Date.now() };
-    g.__bbUserCache.set(name, c);
+    g.__bbUserCache.set(ck, c);
   }
   return c.active && signedAt >= c.changed;
 }
@@ -203,9 +207,14 @@ export async function createUser(rawName: string, password?: string, note?: stri
   const name = checkName(rawName);
   const pass = password ? checkPassword(password) : randomPassword();
   if (await q1(`SELECT 1 FROM users WHERE name=$1`, [name])) throw new UserError(`มีบัญชี "${name}" อยู่แล้ว`);
+  const plan = (await shopInfo(await currentShop()))?.plan;
+  if (plan && Number.isFinite(plan.staff)) {
+    const r = await q1<{ n: number }>(`SELECT count(*)::int AS n FROM users`);
+    if ((r?.n ?? 0) >= plan.staff) throw new UserError(`แพ็กเกจ ${plan.name} มีบัญชีสต๊าฟได้ ${plan.staff} บัญชี อัปเกรดแพ็กเกจเพื่อเพิ่ม`, 403);
+  }
   await setDeleted(name, false);
   await q(`INSERT INTO users(name, pass_hash, pass_enc, note, pw_changed_at) VALUES ($1,$2,$3,$4,$5)`, [name, await hashPassword(pass), await seal(pass), note?.trim() || null, new Date().toISOString()]);
-  forget(name);
+  await forget(name);
   return { name, password: pass };
 }
 
@@ -215,7 +224,7 @@ export async function setPassword(name: string, password?: string) {
   // The app server's clock (not the database's): sessions are signed with the same clock.
   const r = await q(`UPDATE users SET pass_hash=$1, pass_enc=$4, pw_changed_at=$3 WHERE name=$2 RETURNING name`, [await hashPassword(pass), name, new Date().toISOString(), await seal(pass)]);
   if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
-  forget(name);
+  await forget(name);
   return { name, password: pass };
 }
 
@@ -229,7 +238,7 @@ export async function changeOwnPassword(name: string, current: string, next: str
 export async function setActive(name: string, active: boolean) {
   const r = await q(`UPDATE users SET active=$1 WHERE name=$2 RETURNING name`, [active, name]);
   if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
-  forget(name);
+  await forget(name);
 }
 
 /**
@@ -241,7 +250,7 @@ export async function deleteUser(name: string) {
   const r = await q(`DELETE FROM users WHERE name=$1 RETURNING name`, [name]);
   if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
   await setDeleted(name, true);
-  forget(name);
+  await forget(name);
 }
 
 export async function setNote(name: string, note: string) {

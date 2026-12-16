@@ -1,5 +1,7 @@
 import { q, q1, type Row } from "./db";
 import { scope } from "./scope";
+import { currentShop } from "./shop";
+import { shopInfo } from "./platform";
 import {
   boardStats,
   drawEconomics,
@@ -104,8 +106,18 @@ export function validateBoardInput(b: BoardInput) {
   }
 }
 
+/** The shop's plan limits how many boards can be on the go (drafts and open ones) at once. */
+async function checkBoardLimit() {
+  const info = await shopInfo(await currentShop());
+  if (!info || !Number.isFinite(info.plan.boards)) return;
+  const r = await q1<{ n: number }>(`SELECT count(*)::int AS n FROM boards WHERE status<>'closed'`);
+  if ((r?.n ?? 0) >= info.plan.boards)
+    throw new AppError(`แพ็กเกจ ${info.plan.name} เปิดกระดานที่ยังไม่ปิดได้ ${info.plan.boards} กระดาน ปิดกระดานเก่าก่อน หรืออัปเกรดแพ็กเกจ`, 403);
+}
+
 export async function createBoard(b: BoardInput) {
   validateBoardInput(b);
+  await checkBoardLimit();
   const owner = (await scope()).me;
   const row = await q1(
     `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status, owner)
@@ -192,6 +204,7 @@ export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardI
   if (patch.promos != null) set("promos", JSON.stringify(patch.promos), "::jsonb");
   if (patch.notes !== undefined) set("notes", patch.notes);
   if (patch.status) {
+    if (patch.status === "open" && board.status === "closed") await checkBoardLimit();
     set("status", patch.status);
     fields.push(patch.status === "closed" ? "closed_at=now()" : "closed_at=NULL");
   }

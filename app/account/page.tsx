@@ -1,10 +1,19 @@
 "use client";
-// A staff member changes their own password.
+// My account: the shop (owner), the accounts I sign in with, and a staff member's own password.
 import { useEffect, useState } from "react";
 import { api, ErrorBox } from "@/components/ui";
+import { LinkedAccounts } from "@/components/linked-accounts";
+
+type Me = {
+  role: string | null;
+  user: string | null;
+  shop?: { id: number; name: string } | null;
+  plan?: { name: string; boards: number | null; staff: number | null; ai: boolean } | null;
+};
 
 export default function AccountPage() {
-  const [me, setMe] = useState<{ role: string | null; user: string | null } | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [qs, setQs] = useState<URLSearchParams | null>(null);
   const [f, setF] = useState({ current: "", next: "", again: "" });
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -12,7 +21,8 @@ export default function AccountPage() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    api<{ role: string | null; user: string | null }>("/api/config").then(setMe);
+    api<Me>("/api/config").then(setMe);
+    setQs(new URLSearchParams(location.search));
   }, []);
 
   const save = async () => {
@@ -32,12 +42,33 @@ export default function AccountPage() {
     }
   };
 
+  const linked = <LinkedAccounts linked={qs?.get("linked")} error={qs?.get("error")} />;
+
   if (me?.role === "admin")
     return (
-      <div className="mx-auto max-w-md space-y-3">
-        <h1 className="text-2xl">บัญชีของฉัน</h1>
+      <div className="mx-auto max-w-md space-y-4">
+        <h1 className="text-2xl">ร้านของฉัน</h1>
+        {me.shop && (
+          <div className="card space-y-2 p-5 text-sm">
+            <div className="text-lg font-semibold text-gold">{me.shop.name}</div>
+            <div>
+              รหัสร้าน: <b className="font-mono text-base">{me.shop.id}</b>
+              <span className="text-muted"> · สต๊าฟที่เข้าด้วยชื่อผู้ใช้และรหัสผ่านต้องกรอกรหัสร้านนี้{me.shop.id === 1 ? " (ร้านหลักเว้นว่างได้)" : ""}</span>
+            </div>
+            {me.plan && (
+              <div>
+                แพ็กเกจ: <b>{me.plan.name}</b>
+                <span className="text-muted">
+                  {" "}
+                  · กระดานที่ยังไม่ปิด {me.plan.boards ?? "ไม่จำกัด"} · สต๊าฟ {me.plan.staff ?? "ไม่จำกัด"} · AI {me.plan.ai ? "✅" : "🔒"}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {linked}
         <p className="card p-5 text-sm text-muted">
-          คุณเข้าในชื่อเจ้าของร้าน รหัสนี้ตั้งที่ ADMIN_PASSWORD บนเซิร์ฟเวอร์ (Render) · บัญชีพนักงานจัดการได้ที่หน้า{" "}
+          {me.shop?.id === 1 ? "รหัสผ่านของเจ้าของร้านตั้งที่ ADMIN_PASSWORD บนเซิร์ฟเวอร์ (Render) · " : ""}บัญชีพนักงานจัดการได้ที่หน้า{" "}
           <a className="text-gold underline" href="/users">
             บัญชีผู้ใช้
           </a>
@@ -49,7 +80,10 @@ export default function AccountPage() {
     <div className="mx-auto max-w-md space-y-4">
       <div>
         <h1 className="text-2xl">บัญชีของฉัน</h1>
-        <p className="text-sm text-muted">{me?.user ? `ชื่อผู้ใช้: ${me.user}` : ""}</p>
+        <p className="text-sm text-muted">
+          {me?.user ? `ชื่อผู้ใช้: ${me.user}` : ""}
+          {me?.shop ? ` · ร้าน ${me.shop.name} (รหัสร้าน ${me.shop.id})` : ""}
+        </p>
       </div>
       <form
         className="card space-y-3 p-5"
@@ -83,6 +117,7 @@ export default function AccountPage() {
         </button>
         <p className="text-xs text-muted">ลืมรหัสเดิม? ให้เจ้าของร้านกด &quot;ตั้งรหัสใหม่&quot; ให้</p>
       </form>
+      {linked}
     </div>
   );
 }

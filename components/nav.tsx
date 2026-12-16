@@ -15,7 +15,7 @@ const LINKS = [
 export function Nav({ lang = "th" }: { lang?: Lang }) {
   const path = usePathname();
   // Customer links and the login page get the same header, without the shop menu.
-  const bare = path.startsWith("/r/") || path.startsWith("/login");
+  const bare = path.startsWith("/r/") || path.startsWith("/login") || path.startsWith("/signup") || path.startsWith("/join/");
   const active = (href: string) => (href === "/" ? path === "/" || path.startsWith("/boards") : path.startsWith(href));
   return (
     <header className="no-print sticky top-0 z-30">
@@ -65,7 +65,7 @@ export function Nav({ lang = "th" }: { lang?: Lang }) {
 
 /** The owner picks whose boards to look at; a staff account just sees its own name. */
 function WhoSwitch() {
-  const [c, setC] = useState<{ role: string | null; user: string | null; users?: string[]; view?: string } | null>(null);
+  const [c, setC] = useState<{ role: string | null; user: string | null; users?: string[]; view?: string; platform?: boolean; shop?: { id: number; name: string } | null; plan?: { name: string } | null } | null>(null);
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json())
@@ -80,9 +80,20 @@ function WhoSwitch() {
       </Link>
     );
   const users = (
-    <Link href="/users" title="สร้างบัญชีพนักงาน ตั้งรหัสใหม่" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
-      👥 บัญชีผู้ใช้
-    </Link>
+    <>
+      {c.platform && (
+        <Link href="/platform" title="ร้านทั้งหมดบนระบบ แพ็กเกจ" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
+          🛠 จัดการร้าน
+        </Link>
+      )}
+      <Link href="/account" title="ร้านของฉัน แพ็กเกจ บัญชีที่ใช้เข้าสู่ระบบ" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
+        🏪 {c.shop?.name || "ร้านของฉัน"}
+        {c.plan ? ` · ${c.plan.name}` : ""}
+      </Link>
+      <Link href="/users" title="สร้างบัญชีพนักงาน ตั้งรหัสใหม่" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
+        👥 บัญชีผู้ใช้
+      </Link>
+    </>
   );
   if (!c.users || c.users.length < 2) return users;
   return (

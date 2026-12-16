@@ -1,5 +1,8 @@
 // Signed tokens with Web Crypto (works in proxy.ts and route handlers).
 import { staffSessionOk } from "./users";
+import { shopInfo } from "./platform";
+import { withShop } from "./shop";
+import type { PlanId } from "./plans";
 
 export const SESSION_COOKIE = "bb_session";
 
@@ -58,42 +61,68 @@ export async function verify(token: string | undefined | null): Promise<string |
 }
 
 export type Role = "admin" | "staff";
-export type Session = { role: Role; name: string };
+/** Who is signed in: the owner ("admin") or a staff account of a shop (see lib/shop.ts). */
+export type Session = { role: Role; name: string; shop: number };
+export type SessionInfo = Session & { plan: PlanId; shopName: string };
 
-export async function sessionToken(who: Session = { role: "admin", name: "admin" }): Promise<string> {
-  return who.role === "admin" ? sign(`admin:${Date.now()}`) : sign(`staff:${who.name}:${Date.now()}`);
+/**
+ * Cookie payloads: shop 1 keeps the original "admin:<time>" and "staff:<name>:<time>" (so nobody
+ * is signed out by this change); other shops use "own:<shop>:<time>" and "stf:<shop>:<name>:<time>".
+ */
+export async function sessionToken(who: Session = { role: "admin", name: "admin", shop: 1 }): Promise<string> {
+  const now = Date.now();
+  if (who.shop === 1) return who.role === "admin" ? sign(`admin:${now}`) : sign(`staff:${who.name}:${now}`);
+  return who.role === "admin" ? sign(`own:${who.shop}:${now}`) : sign(`stf:${who.shop}:${who.name}:${now}`);
 }
 
 const MAX_AGE = 1000 * 60 * 60 * 24 * 30; // 30 days
 
-/** Who the session cookie belongs to, or null when it is missing, forged or expired. */
-export async function readSession(token: string | undefined): Promise<Session | null> {
+function parse(v: string): (Session & { at: number }) | null {
+  let m = v.match(/^admin:(\d+)$/);
+  if (m) return { role: "admin", name: "admin", shop: 1, at: Number(m[1]) };
+  m = v.match(/^staff:([a-z0-9_.-]+):(\d+)$/);
+  if (m) return { role: "staff", name: m[1], shop: 1, at: Number(m[2]) };
+  m = v.match(/^own:(\d+):(\d+)$/);
+  if (m) return { role: "admin", name: "admin", shop: Number(m[1]), at: Number(m[2]) };
+  m = v.match(/^stf:(\d+):([a-z0-9_.-]+):(\d+)$/);
+  if (m) return { role: "staff", name: m[2], shop: Number(m[1]), at: Number(m[3]) };
+  return null;
+}
+
+/** Who the session cookie belongs to, or null when it is missing, forged, expired, or its shop is suspended. */
+export async function readSession(token: string | undefined): Promise<SessionInfo | null> {
   const v = await verify(token);
   if (!v) return null;
-  let m = v.match(/^admin:(\d+)$/);
-  if (m) return Date.now() - Number(m[1]) < MAX_AGE ? { role: "admin", name: "admin" } : null;
-  m = v.match(/^staff:([a-z0-9_.-]+):(\d+)$/);
+  const s = parse(v);
+  if (!s || Date.now() - s.at >= MAX_AGE) return null;
+  const shop = await shopInfo(s.shop).catch(() => null);
+  if (!shop || shop.status !== "active") return null;
   // A staff account that was closed, or whose password was changed since, is logged out (see lib/users.ts).
-  if (m && Date.now() - Number(m[2]) < MAX_AGE && (await staffSessionOk(m[1], Number(m[2])).catch(() => false))) return { role: "staff", name: m[1] };
-  return null;
+  if (s.role === "staff" && !(await withShop(s.shop, () => staffSessionOk(s.name, s.at)).catch(() => false))) return null;
+  return { role: s.role, name: s.name, shop: s.shop, plan: shop.plan.id, shopName: shop.name };
 }
 
 export async function isValidSession(token: string | undefined): Promise<boolean> {
   return (await readSession(token)) !== null;
 }
 
-/** Paths only the owner (admin) may use: the poster tools and what feeds them. */
-export const ADMIN_ONLY = [/^\/boards\/[^/]+\/poster/, /^\/api\/card-db\//, /^\/api\/boards\/[^/]+\/renumber/, /^\/users/, /^\/api\/users/];
+/** The platform owner: whoever runs shop 1 (signs in with ADMIN_PASSWORD). */
+export const isPlatformAdmin = (who: Session | null) => !!who && who.role === "admin" && who.shop === 1;
 
-/** Read-only report link for a player: payload "p:<id>:<month|all>" */
-export async function playerReportToken(playerId: number, month: string): Promise<string> {
-  return sign(`p:${playerId}:${month}`);
+/** Paths only the owner (admin) may use: the poster tools and what feeds them. */
+export const ADMIN_ONLY = [/^\/boards\/[^/]+\/poster/, /^\/api\/card-db\//, /^\/api\/boards\/[^/]+\/renumber/, /^\/users/, /^\/api\/users/, /^\/platform/, /^\/api\/platform/];
+
+/** Read-only report link for a player: payload "p:<id>:<month|all>" (shop 1) or "p:<shop>:<id>:<month|all>". */
+export async function playerReportToken(playerId: number, month: string, shop = 1): Promise<string> {
+  return sign(shop === 1 ? `p:${playerId}:${month}` : `p:${shop}:${playerId}:${month}`);
 }
 
-export async function readPlayerReportToken(token: string): Promise<{ playerId: number; month: string } | null> {
+export async function readPlayerReportToken(token: string): Promise<{ shop: number; playerId: number; month: string } | null> {
   const v = await verify(token);
   if (!v) return null;
-  const m = v.match(/^p:(\d+):(all|\d{4}-\d{2})$/);
-  if (!m) return null;
-  return { playerId: Number(m[1]), month: m[2] };
+  let m = v.match(/^p:(\d+):(all|\d{4}-\d{2})$/);
+  if (m) return { shop: 1, playerId: Number(m[1]), month: m[2] };
+  m = v.match(/^p:(\d+):(\d+):(all|\d{4}-\d{2})$/);
+  if (m) return { shop: Number(m[1]), playerId: Number(m[2]), month: m[3] };
+  return null;
 }

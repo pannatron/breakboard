@@ -12,7 +12,7 @@ export async function POST(req: Request) {
     userCall(async () => {
       const who = await readSession((await cookies()).get(SESSION_COOKIE)?.value);
       if (!who) throw new AppError("กรุณาเข้าสู่ระบบ", 401);
-      if (who.role === "admin") throw new AppError("รหัสของเจ้าของร้านตั้งที่ ADMIN_PASSWORD บนเซิร์ฟเวอร์ (Render)");
+      if (who.role === "admin") throw new AppError(who.shop === 1 ? "รหัสของเจ้าของร้านตั้งที่ ADMIN_PASSWORD บนเซิร์ฟเวอร์ (Render)" : "เจ้าของร้านเข้าระบบด้วย LINE / Google / Facebook ไม่มีรหัสผ่าน");
       const b = await req.json().catch(() => ({}));
       await changeOwnPassword(who.name, String(b?.current || ""), String(b?.next || ""));
       await audit("user.password", `${who.name} เปลี่ยนรหัสผ่านของตัวเอง`);

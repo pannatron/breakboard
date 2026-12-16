@@ -55,6 +55,19 @@ npm run dev             # http://localhost:3000
 - การ์ดญี่ปุ่นรุ่นเก่าที่ TCGdex ไม่มีรูป ระบบลองดึงจาก Limitless TCG ผ่าน `/api/card-db/image` (อนุญาตเฉพาะโฮสต์รูปการ์ดที่กำหนด)
 - โค้ด: `lib/carddb.ts`, `components/board/card-db-search.tsx`, `components/board/card-db-dialogs.tsx`
 
+## หลายร้าน · สมัครด้วย LINE / Google / Facebook
+
+- ร้านอื่นเปิดร้านเองได้ที่ `/signup` (เข้าด้วย LINE / Google / Facebook แล้วตั้งชื่อร้าน) ข้อมูลแต่ละร้านแยกกันขาด: ร้านเดิมคือ "ร้านหลัก" (#1) ใช้ตาราง `public` เดิม ร้านที่ N เก็บใน schema `shop_N` (สร้างให้อัตโนมัติ) ส่วนรายชื่อร้าน/บัญชีที่ผูกอยู่ใน schema `platform`
+- เจ้าของร้านหลัก (ADMIN_PASSWORD) คือผู้ดูแลระบบ: หน้า `/platform` (🛠 จัดการร้าน) ปรับแพ็กเกจ Free / Pro / Unlimited และระงับร้านได้ ขีดจำกัดแต่ละแพ็กเกจอยู่ที่ `lib/plans.ts`
+- สต๊าฟ: เข้าด้วยชื่อ+รหัสผ่าน (ร้านอื่นกรอก "รหัสร้าน" ด้วย) หรือเจ้าของร้านกด 🔗 ในหน้าบัญชีผู้ใช้ ส่งลิงก์ให้ผูก LINE / Google / Facebook
+- ตั้งค่าบน Render (ใส่เฉพาะช่องทางที่จะเปิด):
+  - `APP_URL` = `https://breakboard.onrender.com`
+  - LINE: `LINE_CHANNEL_ID`, `LINE_CHANNEL_SECRET` (LINE Developers → LINE Login channel)
+  - Google: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (Google Cloud → OAuth client แบบ Web application)
+  - Facebook: `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` (Meta for Developers → Facebook Login)
+  - Callback URL ที่ต้องกรอกในแต่ละที่: `https://breakboard.onrender.com/api/auth/line/callback`, `.../api/auth/google/callback`, `.../api/auth/facebook/callback`
+- ทดสอบในเครื่องโดยไม่ต้องมีคีย์: `BB_DEV_OAUTH=1` จะมีปุ่ม "ทดสอบ (dev)" (ใช้ไม่ได้บน production)
+
 ## กติกาที่ระบบใช้คำนวณ
 
 - กระดานมี N SP ผู้เล่นเลือก **ใบที่** แล้วเปิดได้ **เลข** ถ้าเลขตรงกับการ์ดรางวัลก็โดนรางวัล

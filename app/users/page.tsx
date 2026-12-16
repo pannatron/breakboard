@@ -16,9 +16,22 @@ export default function UsersPage() {
   const [copied, setCopied] = useState(false);
   const [seen, setSeen] = useState<Record<string, boolean>>({});
   const [copiedRow, setCopiedRow] = useState<string | null>(null);
+  const [shop, setShop] = useState<{ id: number; name: string } | null>(null);
+  const [plan, setPlan] = useState<{ name: string; staff: number | null } | null>(null);
+  const [invite, setInvite] = useState<{ name: string; url: string; days: number; copied?: boolean } | null>(null);
+  useEffect(() => {
+    api<{ shop: { id: number; name: string } | null; plan: { name: string; staff: number | null } | null }>("/api/config")
+      .then((c) => {
+        setShop(c.shop);
+        setPlan(c.plan);
+      })
+      .catch(() => {});
+  }, []);
+  // Staff of shops other than the original one also type the shop number when signing in.
+  const shopLine = shop && shop.id !== 1 ? `รหัสร้าน: ${shop.id}\n` : "";
   const copyRow = async (u: User) => {
     if (!u.password) return;
-    await navigator.clipboard.writeText(`ชื่อผู้ใช้: ${u.name}\nรหัสผ่าน: ${u.password}\nเข้าที่: ${location.origin}/login`).catch(() => {});
+    await navigator.clipboard.writeText(`${shopLine}ชื่อผู้ใช้: ${u.name}\nรหัสผ่าน: ${u.password}\nเข้าที่: ${location.origin}/login`).catch(() => {});
     setCopiedRow(u.name);
     setTimeout(() => setCopiedRow(null), 1500);
   };
@@ -73,6 +86,12 @@ export default function UsersPage() {
     run(() => api(`/api/users/${encodeURIComponent(u.name)}`, { method: "DELETE" }).then(() => {}));
   };
 
+  const makeLink = (u: User) =>
+    run(async () => {
+      const r = await api<{ url: string; days: number }>(`/api/users/${encodeURIComponent(u.name)}`, { method: "PATCH", json: { link: true } });
+      setInvite({ name: u.name, url: r.url, days: r.days });
+    });
+
   const editNote = (u: User) => {
     const v = prompt(`หมายเหตุของ ${u.name} (เช่น ชื่อจริง สาขา)`, u.note || "");
     if (v === null) return;
@@ -81,7 +100,7 @@ export default function UsersPage() {
 
   const copy = async () => {
     if (!shown) return;
-    await navigator.clipboard.writeText(`ชื่อผู้ใช้: ${shown.name}\nรหัสผ่าน: ${shown.password}\nเข้าที่: ${location.origin}/login`).catch(() => {});
+    await navigator.clipboard.writeText(`${shopLine}ชื่อผู้ใช้: ${shown.name}\nรหัสผ่าน: ${shown.password}\nเข้าที่: ${location.origin}/login`).catch(() => {});
     setCopied(true);
   };
 
@@ -92,7 +111,38 @@ export default function UsersPage() {
         <p className="text-sm text-muted">
           บัญชีพนักงาน/ร้านลูก แต่ละบัญชีมีกระดาน ผู้เล่น และ Log ของตัวเอง ดูรหัสได้ที่ปุ่ม 👁 (เห็นเฉพาะเจ้าของร้าน) เจ้าของร้านเลือกดูได้ทุกบัญชีที่เมนูด้านบน · บัญชีพนักงานยังใช้ระบบทำโปสเตอร์ไม่ได้
         </p>
+        {shop && (
+          <p className="mt-1 text-sm">
+            รหัสร้าน <b className="font-mono text-gold">{shop.id}</b>
+            <span className="text-muted">
+              {shop.id === 1 ? " (ร้านหลัก: พนักงานไม่ต้องกรอก)" : " · พนักงานที่เข้าด้วยรหัสผ่านต้องกรอกรหัสร้านนี้"} · หรือกด 🔗 ส่งลิงก์ให้พนักงานผูก LINE / Google / Facebook แล้วเข้าได้เลยโดยไม่ต้องจำรหัส
+              {plan?.staff != null ? ` · แพ็กเกจ ${plan.name} มีบัญชีพนักงานได้ ${plan.staff} บัญชี` : ""}
+            </span>
+          </p>
+        )}
       </div>
+
+      {invite && (
+        <section className="card space-y-3 border-gold/70 bg-gold/5 p-5">
+          <h2 className="font-semibold text-gold">ลิงก์ผูกบัญชีของ {invite.name}</h2>
+          <p className="text-sm">ส่งลิงก์นี้ให้ {invite.name} เปิด แล้วเลือก LINE / Google / Facebook ครั้งหน้ากดเข้าด้วยบัญชีนั้นได้เลย · ใช้ได้ครั้งเดียว ภายใน {invite.days} วัน</p>
+          <div className="select-all break-all rounded bg-panel2 px-3 py-2 font-mono text-sm">{invite.url}</div>
+          <div className="flex gap-2">
+            <button
+              className="btn-gold"
+              onClick={async () => {
+                await navigator.clipboard.writeText(invite.url).catch(() => {});
+                setInvite({ ...invite, copied: true });
+              }}
+            >
+              {invite.copied ? "คัดลอกแล้ว ✓" : "คัดลอกลิงก์"}
+            </button>
+            <button className="btn-ghost" onClick={() => setInvite(null)}>
+              ปิด
+            </button>
+          </div>
+        </section>
+      )}
 
       {shown && (
         <section className="card space-y-3 border-gold/70 bg-gold/5 p-5">
@@ -193,6 +243,9 @@ export default function UsersPage() {
                   <td className="px-2 py-2.5 text-xs text-muted">{thaiDate(u.pw_changed_at)}</td>
                   <td className="px-4 py-2.5">
                     <div className="flex justify-end gap-1.5">
+                      <button className="btn-ghost px-2 py-1 text-xs" disabled={busy || !u.active} title="ลิงก์ให้พนักงานผูก LINE / Google / Facebook" onClick={() => makeLink(u)}>
+                        🔗 ลิงก์
+                      </button>
                       <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => reset(u)}>
                         🔑 ตั้งรหัสใหม่
                       </button>

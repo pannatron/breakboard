@@ -3,6 +3,7 @@ import { readPlayerReportToken } from "@/lib/auth";
 import { promoText, type Board } from "@/lib/calc";
 import { boardLedger, playerSummary } from "@/lib/data";
 import { q1 } from "@/lib/db";
+import { withShop } from "@/lib/shop";
 import type { SlipInput } from "@/components/board/player-slip";
 import { PlayerReport } from "@/components/player-report";
 
@@ -12,6 +13,11 @@ export default async function PublicPlayerReport({ params }: { params: Promise<{
   const { token } = await params;
   const t = await readPlayerReportToken(token);
   if (!t) notFound();
+  // The link carries its shop: everything below reads that shop's data.
+  return withShop(t.shop, () => Report({ t }));
+}
+
+async function Report({ t }: { t: { shop: number; playerId: number; month: string } }) {
   const data = await playerSummary(t.playerId, { month: t.month }).catch(() => null);
   if (!data) notFound();
   const label =
