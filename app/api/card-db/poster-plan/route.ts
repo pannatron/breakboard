@@ -31,6 +31,7 @@ const SCHEMA = {
           year: num,
           card_lang: { type: "string" },
           prize_number: num,
+          prize_group: num,
           value: num,
           is_last_one: { type: "boolean" },
         },
@@ -61,6 +62,7 @@ For each card:
 - "search_en": English card name + variant only, no number or year (e.g. "Charizard G LV.X", "Mew EX").
 - "set_en": the English name of the set or product this printing came from, the way Bulbapedia and PSA labels name it, e.g. "Pokémon Song Best Collection CD promo" (PSA: CD PROMO), "Premium File 2 promo" (PSA: NEO 2 PROMO), "Charizard Half Deck", "S-P Promo" (PSA: S PROMO), "XY-P Promo", "SV-P Promo", "Shiny Treasure ex", "VMAX Climax". "" if unknown.
 - "card_number": the number printed on the card ("002", "024", "050/XY-P"), "" if unknown. "year": the year on the label, null if unknown. "card_lang": the card's printed language: "ja", "en", "zh-cn" (Simplified Chinese), "zh-tw" (Traditional Chinese), "ko", "th". Read it from the label: JAPANESE / JPN → "ja"; CHINESE, SIMPLIFIED, or Chinese set codes such as "CBB", "CS", "CSV", "CBB3 C" → "zh-cn"; TRADITIONAL / T-CHINESE → "zh-tw"; KOREAN → "ko"; THAI → "th"; no language word → "en". Check the card's own text too. For a Chinese, Korean or Thai card, "search_ja" is that language's name + number, not Japanese.
+- "prize_group": which prize this card belongs to, from the shop's list: the row's "No." (prize rank). When several rows share one No. (a merged cell, or a remark like "HIT 2 ใบ" / "x2"), the player who wins that prize gets ALL those cards, so give them the same prize_group. Without a No. column, number the prizes 1, 2, 3… in list order, with rows the shop groups together sharing one. LAST ONE cards: null. No list: null.
 - "prize_number": the winning number ONLY if the shop's note or list says it. Positions like "top row left to right is No.37, 29, 99" refer to the photo layout. Otherwise null.
 - "value": the price in THB ONLY if the shop's note, typed list or list document says it. NEVER guess or estimate a price: null when not given.
 - "is_last_one": true for the card(s) the shop calls the LAST ONE. A board may have more than one LAST ONE when the shop says so (e.g. "the 2 cards on the right are LAST ONE"). Otherwise false.
@@ -94,6 +96,7 @@ function cleanCard(c: any, photos: number) {
     year: n(c.year),
     cardLang: String(c.card_lang || "").slice(0, 5),
     number: last ? null : n(c.prize_number),
+    group: last ? null : n(c.prize_group),
     value: n(c.value),
     last,
   };

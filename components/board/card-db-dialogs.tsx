@@ -301,7 +301,8 @@ export function AddPrizeFromDb({ boardId, totalSp, usedNumbers, onClose, onDone 
     if (!card) return;
     const n = Number(number);
     if (!Number.isInteger(n) || n < 1 || n > totalSp) return setErr(`เลขรางวัลต้องอยู่ระหว่าง 1-${totalSp}`);
-    if (usedNumbers.includes(n)) return setErr(`เลข ${n} มีรางวัลอื่นใช้แล้ว`);
+    // Same number as another prize = a prize group: whoever draws it gets both.
+    if (usedNumbers.includes(n) && !confirm(`เลข ${n} มีรางวัลอยู่แล้ว ให้การ์ดใบนี้อยู่เลขเดียวกัน (จับได้เลข ${n} ได้ทั้งคู่)?`)) return;
     setBusy("กำลังเพิ่มรางวัล...");
     try {
       const data = await cardImageData(card);

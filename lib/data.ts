@@ -94,15 +94,13 @@ export function validateBoardInput(b: BoardInput) {
   if (!b.name?.trim()) throw new AppError("กรุณาใส่ชื่อกระดาน");
   if (!(b.price_per_sp > 0)) throw new AppError("ราคาต่อ SP ต้องมากกว่า 0");
   if (!(b.total_sp > 0 && b.total_sp <= 2000)) throw new AppError("จำนวน SP ต้องอยู่ระหว่าง 1-2000");
-  const seen = new Set<number>();
   for (const p of b.prizes) {
     // The card's name is optional (the shop may only have its picture): it gets a plain name instead.
     if (!p.name?.trim()) p.name = prizeFallbackName(p.number, p.is_last_one);
     if (p.is_last_one) continue;
     if (p.number == null || !Number.isInteger(p.number)) throw new AppError(`การ์ด "${p.name}" ยังไม่มีเลขรางวัล`);
     if (p.number < 1 || p.number > b.total_sp) throw new AppError(`เลข ${p.number} อยู่นอกช่วง 1-${b.total_sp}`);
-    if (seen.has(p.number)) throw new AppError(`เลขรางวัล ${p.number} ซ้ำกัน`);
-    seen.add(p.number);
+    // The same number on several cards is a prize group: whoever draws it gets all of them.
   }
 }
 
@@ -212,11 +210,10 @@ export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardI
 }
 
 /** A prize's number can move only while nobody has drawn it, and only to a number nobody has drawn. */
-async function checkPrizeNumber(boardId: number, number: number, exceptPrizeId: number | null) {
+async function checkPrizeNumber(boardId: number, number: number, _exceptPrizeId: number | null) {
   const board = await q1(`SELECT total_sp FROM boards WHERE id=$1`, [boardId]);
   if (!Number.isInteger(number) || number < 1 || number > board!.total_sp) throw new AppError(`เลขรางวัลต้องอยู่ระหว่าง 1-${board!.total_sp}`);
-  const clash = await q1(`SELECT id FROM prizes WHERE board_id=$1 AND number=$2 AND id<>$3`, [boardId, number, exceptPrizeId ?? 0]);
-  if (clash) throw new AppError(`มีรางวัลเลข ${number} อยู่แล้ว`);
+  // Another card with this number is fine: they become one prize group (won together).
   const drawn = await q1(`SELECT id FROM draws WHERE board_id=$1 AND number=$2 AND NOT voided`, [boardId, number]);
   if (drawn) throw new AppError(`เลข ${number} มีคนจับได้ไปแล้ว ตั้งเป็นเลขรางวัลไม่ได้`);
 }
@@ -384,6 +381,20 @@ export async function renamePlayer(id: number, rawName: string, opts: { merge?: 
   return { id: other.id, name: other.name, merged: true };
 }
 
+/** The cards won with a number, in list order (several when the shop groups them: "HIT 2 ใบ"). */
+export function prizesOf(prizes: Prize[], number: number | null | undefined): Prize[] {
+  if (number == null) return [];
+  return prizes.filter((p) => !p.is_last_one && p.number === number).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.id - b.id);
+}
+
+/** The draws row for another card of a prize group, with the same choice (keep / sell back) as the SP. */
+function bonusRow(board: Board, turnId: number, playerId: number, number: number, p: Prize, resolution: Resolution, pctUsed: number | null): unknown[] {
+  const res: Resolution = resolution === "sellback" ? "sellback" : "keep";
+  const pct = res === "sellback" ? (pctUsed ?? board.sellback_pct) : null;
+  const eco = drawEconomics(board, p.value, res, pct);
+  return [board.id, turnId, playerId, "bonus", null, number, p.id, res, pct, eco.payout, eco.goods];
+}
+
 export async function createTurn(input: TurnInput) {
   const { board, prizes, draws } = await loadBoard(input.boardId);
   if (board.status === "draft") throw new AppError("กระดานนี้ยังเป็นร่าง กด \"เปิดขายกระดานนี้\" ก่อน");
@@ -438,16 +449,20 @@ export async function createTurn(input: TurnInput) {
 
   try {
     // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
-    const rows: unknown[][] = input.draws.map((d) => {
+    // [board, turn, player, kind, slot, number, prize, resolution, sellback %, payout, goods]
+    const rows: unknown[][] = input.draws.flatMap((d): unknown[][] => {
       if (d.slotNo == null)
-        return [board.id, turnId, player.id, null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
+        return [[board.id, turnId, player.id, "draw", null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0]];
       if (d.number == null) {
         // Envelope opened, number not recorded: counts as a miss (Buyback/keep). Key the number later if it won.
         const res: Resolution = d.resolution === "buyback" ? "buyback" : "keep";
         const eco = drawEconomics(board, null, res, null);
-        return [board.id, turnId, player.id, d.slotNo, null, null, res, null, eco.payout, eco.goods];
+        return [[board.id, turnId, player.id, "draw", d.slotNo, null, null, res, null, eco.payout, eco.goods]];
       }
-      const prize = prizes.find((p) => !p.is_last_one && p.number === d.number) || null;
+      // A winning number may hold several cards (a prize group): the SP gets the first, and each
+      // other card gets its own "bonus" row so the player can keep or sell back each one.
+      const group = prizesOf(prizes, d.number);
+      const prize = group[0] || null;
       const resolution: Resolution = prize
         ? d.resolution === "sellback"
           ? "sellback"
@@ -457,12 +472,13 @@ export async function createTurn(input: TurnInput) {
           : "keep";
       const pctUsed = prize && resolution === "sellback" ? (d.sellbackPct ?? board.sellback_pct) : null;
       const eco = drawEconomics(board, prize ? prize.value : null, resolution, pctUsed);
-      return [board.id, turnId, player.id, d.slotNo, d.number, prize?.id ?? null, resolution, pctUsed, eco.payout, eco.goods];
+      const main = [board.id, turnId, player.id, "draw", d.slotNo, d.number, prize?.id ?? null, resolution, pctUsed, eco.payout, eco.goods];
+      return [main, ...group.slice(1).map((p) => bonusRow(board, turnId, player.id, d.number!, p, resolution, pctUsed))];
     });
     const values = rows
       .map((_, i) => {
-        const n = (k: number) => `$${i * 10 + k}`;
-        return `(${n(1)},${n(2)},${n(3)},'draw',${n(4)},${n(5)},${n(6)},${n(7)},${n(8)},${n(9)},${n(10)})`;
+        const n = (k: number) => `$${i * 11 + k}`;
+        return `(${Array.from({ length: 11 }, (_, k) => n(k + 1)).join(",")})`;
       })
       .join(",");
     await q(
@@ -492,9 +508,7 @@ export async function createTurn(input: TurnInput) {
     }
   }
 
-  const hits = input.draws
-    .map((d) => (d.number == null ? undefined : prizes.find((p) => !p.is_last_one && p.number === d.number)))
-    .filter(Boolean) as Prize[];
+  const hits = input.draws.flatMap((d) => (d.number == null ? [] : prizesOf(prizes, d.number)));
   const pendingN = input.draws.filter((d) => d.number == null).length;
   await audit(
     "turn.create",
@@ -784,7 +798,8 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
     });
     return { hit: null };
   }
-  const prize = prizes.find((p) => !p.is_last_one && p.number === number) || null;
+  const group = prizesOf(prizes, number);
+  const prize = group[0] || null;
   const wanted = input.resolution ?? d.resolution;
   const resolution: Resolution = prize ? "keep" : wanted === "buyback" ? "buyback" : "keep";
   const eco = drawEconomics(board, prize ? prize.value : null, resolution, null);
@@ -801,13 +816,21 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
   } catch {
     throw new AppError("ซองหรือเลขซ้ำกับรายการที่เพิ่งบันทึก ลองโหลดหน้าใหม่", 409);
   }
+  // The other cards of a prize group, one row each (see createTurn).
+  for (const p of group.slice(1)) {
+    const r = bonusRow(board, d.turn_id, d.player_id, number, p, resolution, null);
+    await q(
+      `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      r,
+    );
+  }
   const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
   await audit(
     "draw.fill",
-    `${player?.name}: คีย์ ${slotLabel(slotNo, per)} → เลข ${number}${prize ? ` · โดน ${prize.name}` : " · ไม่โดนรางวัล"} ที่ "${board.name}"`,
+    `${player?.name}: คีย์ ${slotLabel(slotNo, per)} → เลข ${number}${prize ? ` · โดน ${group.map((p) => p.name).join(" + ")}` : " · ไม่โดนรางวัล"} ที่ "${board.name}"`,
     { boardId: board.id, playerId: d.player_id, detail: { drawId, slotNo, number } }
   );
-  return { hit: prize ? { name: prize.name, value: prize.value } : null };
+  return { hit: prize ? { name: group.map((p) => p.name).join(" + "), value: group.reduce((s, p) => s + p.value, 0) } : null };
 }
 
 /* ---------------- Summaries & reports ---------------- */
@@ -1120,17 +1143,11 @@ export async function renumberPrizes(boardId: number, numbers: Record<string, nu
   if (drawn) throw new AppError("กระดานนี้เริ่มขายแล้ว เปลี่ยนเลขรางวัลทั้งกระดานไม่ได้");
   const prizes = await q(`SELECT id, is_last_one FROM prizes WHERE board_id=$1`, [boardId]);
   const ids = new Set(prizes.filter((p) => !p.is_last_one).map((p) => String(p.id)));
-  const seen = new Set<number>();
+  // The same number on several prizes is a prize group (they are won together), so repeats are allowed.
   for (const [pid, n] of Object.entries(numbers)) {
     if (!ids.has(pid)) throw new AppError("รางวัลไม่ถูกต้อง");
     if (!Number.isInteger(n) || n < 1 || n > board.total_sp) throw new AppError(`เลขรางวัลต้องอยู่ระหว่าง 1-${board.total_sp}`);
-    if (seen.has(n)) throw new AppError(`เลข ${n} ซ้ำกัน`);
-    seen.add(n);
   }
-  const keep = await q(`SELECT number FROM prizes WHERE board_id=$1 AND number IS NOT NULL AND NOT (id::text = ANY($2::text[]))`, [boardId, Object.keys(numbers)]);
-  for (const k of keep) if (seen.has(k.number)) throw new AppError(`เลข ${k.number} มีรางวัลอื่นใช้อยู่`);
-  // Clear first so swaps don't trip the unique number index.
-  await q(`UPDATE prizes SET number=NULL WHERE id::text = ANY($1::text[])`, [Object.keys(numbers)]);
   for (const [pid, n] of Object.entries(numbers)) await q(`UPDATE prizes SET number=$1 WHERE id=$2`, [n, Number(pid)]);
   await audit("prize.renumber", `สุ่มเลขรางวัลใหม่ทั้งกระดาน "${board.name}"`, { boardId, detail: numbers });
 }

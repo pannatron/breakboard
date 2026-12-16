@@ -49,7 +49,8 @@ export type Draw = {
   board_id: number;
   turn_id: number;
   player_id: number;
-  kind: "draw" | "last_one";
+  /** draw = one SP; last_one = a LAST ONE card; bonus = another card of the same winning number (a prize group). */
+  kind: "draw" | "last_one" | "bonus";
   slot_no: number | null;
   number: number | null;
   prize_id: number | null;
@@ -191,10 +192,18 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const lastOneGiven = lastOnes.length > 0 && lastOnesLeft.length === 0;
   const lastOnesValue = lastOnes.reduce((a, p) => a + p.value, 0);
   const remainingPrizes = regular.filter((p) => !hitIds.has(p.id)).sort((a, b) => b.value - a.value);
+  // Cards that share a winning number come out together: count numbers, not cards, for the odds.
+  const byNumber = (list: Prize[]) => {
+    const m = new Map<number, number>();
+    for (const p of list) m.set(p.number ?? -p.id, (m.get(p.number ?? -p.id) || 0) + p.value);
+    return [...m.values()].sort((a, b) => b - a); // value of each winning number, biggest first
+  };
+  const remainingNumbers = byNumber(remainingPrizes);
+  const prizeNumberCount = byNumber(regular).length;
   const hitPrizes = regular.filter((p) => hitIds.has(p.id));
   const remainingPrizeValue = remainingPrizes.reduce((s, p) => s + p.value, 0);
   const lastOneValue = lastOnesLeft.reduce((a, p) => a + p.value, 0);
-  const remainingMisses = Math.max(0, unrevealed - remainingPrizes.length);
+  const remainingMisses = Math.max(0, unrevealed - remainingNumbers.length);
   const missCost = Math.max(board.buyback_amount, board.base_card_cost);
 
   const conservativePrice = minEffectivePrice(board);
@@ -209,14 +218,15 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const allPrizeValue = regular.reduce((s, p) => s + p.value, 0);
   const planRevenue = board.total_sp * conservativePrice;
   const planCost =
-    allPrizeValue + Math.max(0, board.total_sp - regular.length) * missCost + lastOnesValue;
+    allPrizeValue + Math.max(0, board.total_sp - prizeNumberCount) * missCost + lastOnesValue;
   const planPnl = planRevenue - planCost;
   const planMargin = planRevenue > 0 ? planPnl / planRevenue : 0;
 
   const bigThreshold = board.price_per_sp * 3;
   const bigRemaining = remainingPrizes.filter((p) => p.value >= bigThreshold);
-  const hitChanceNext = unrevealed ? remainingPrizes.length / unrevealed : 0;
-  const bigChanceNext = unrevealed ? bigRemaining.length / unrevealed : 0;
+  const bigNumbers = remainingNumbers.filter((v) => v >= bigThreshold).length;
+  const hitChanceNext = unrevealed ? remainingNumbers.length / unrevealed : 0;
+  const bigChanceNext = unrevealed ? bigNumbers / unrevealed : 0;
 
   // Player expected value per SP (market value of prizes + buyback for misses).
   const playerEvPerSp = unrevealed
@@ -226,13 +236,13 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
 
   // Stress test: next K SP all land on the biggest remaining prizes.
   const k = Math.min(10, remainingSp);
-  const topK = remainingPrizes.slice(0, k);
-  const stressCost = topK.reduce((s, p) => s + p.value, 0) + Math.max(0, k - topK.length) * missCost;
+  const topK = remainingNumbers.slice(0, k);
+  const stressCost = topK.reduce((s, v) => s + v, 0) + Math.max(0, k - topK.length) * missCost;
   const stressPnl = pnl + k * conservativePrice - stressCost;
 
   // Player value per SP at board open, to judge whether the board got hotter or colder.
   const initialEvPerSp = board.total_sp
-    ? (allPrizeValue + Math.max(0, board.total_sp - regular.length) * board.buyback_amount + lastOnesValue) /
+    ? (allPrizeValue + Math.max(0, board.total_sp - prizeNumberCount) * board.buyback_amount + lastOnesValue) /
       board.total_sp
     : 0;
   const heatIndex = initialEvPerSp ? playerEvPerSp / initialEvPerSp : 1;

@@ -133,6 +133,7 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
             )}
           </div>
         </div>
+        <p className="text-xs text-muted">ใส่เลขรางวัลเดียวกันให้หลายใบได้ (รางวัลกลุ่ม เช่น &quot;HIT 2 ใบ&quot;): คนที่จับได้เลขนั้นได้ทุกใบ</p>
         <div className="overflow-x-auto">
           <table className="data">
             <thead>
@@ -152,7 +153,8 @@ export function BoardForm({ draft, setDraft }: { draft: BoardDraftState; setDraf
                       <span className="text-xs text-gold">SP สุดท้าย</span>
                     ) : (
                       <input
-                        className={`field num ${p.number != null && (dupNumbers.has(p.number) || p.number > draft.total_sp) ? "border-hit" : ""}`}
+                        className={`field num ${p.number != null && p.number > draft.total_sp ? "border-hit" : p.number != null && dupNumbers.has(p.number) ? "border-gold text-gold" : ""}`}
+                        title={p.number != null && dupNumbers.has(p.number) ? "เลขเดียวกับการ์ดใบอื่น: จับได้เลขนี้ได้ทุกใบ (รางวัลกลุ่ม)" : undefined}
                         inputMode="numeric"
                         value={p.number ?? ""}
                         onChange={(e) => setPrize(i, { number: e.target.value === "" ? null : n(e.target.value) })}
@@ -220,14 +222,12 @@ export function validateDraft(d: BoardDraftState): string | null {
   if (!d.name.trim()) return "กรุณาใส่ชื่อกระดาน";
   if (!(d.price_per_sp > 0)) return "กรุณาใส่ราคาต่อ SP";
   if (!(d.total_sp > 0)) return "กรุณาใส่จำนวน SP";
-  const nums = new Set<number>();
   for (const p of d.prizes) {
     // The card's name is optional: an empty one is saved as "รางวัลเลข N".
     if (p.is_last_one) continue;
     if (p.number == null) return `การ์ด "${p.name.trim() || "ที่ไม่มีชื่อ"}" ยังไม่มีเลขรางวัล`;
     if (p.number < 1 || p.number > d.total_sp) return `เลขรางวัล ${p.number} อยู่นอกช่วง 1-${d.total_sp}`;
-    if (nums.has(p.number)) return `เลขรางวัล ${p.number} ซ้ำกัน`;
-    nums.add(p.number);
+    // The same number on several cards = a prize group (won together), so repeats are fine.
   }
   return null;
 }

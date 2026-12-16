@@ -1,6 +1,6 @@
 "use client";
 // Excel-style entry: one row per envelope. Type the player's name and the number, press Enter: saved.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { fmt, fromSlot, perRow, resolutionLabel, type Draw, type Resolution } from "@/lib/calc";
 import { api } from "@/components/ui";
 import type { BoardData } from "./types";
@@ -58,7 +58,21 @@ export function EntryGrid({
   const live = useMemo(() => draws.filter((d) => !d.voided), [draws]);
   const bySlot = useMemo(() => new Map(live.filter((d) => d.slot_no != null).map((d) => [d.slot_no!, d])), [live]);
   const usedNumbers = useMemo(() => new Set(live.map((d) => d.number)), [live]);
-  const prizeByNumber = useMemo(() => new Map(prizes.filter((p) => !p.is_last_one).map((p) => [p.number!, p])), [prizes]);
+  // A number can hold several cards (a prize group, won together): name and value cover all of them.
+  const prizeByNumber = useMemo(() => {
+    const m = new Map<number, { name: string; value: number; count: number }>();
+    for (const p of prizes.filter((x) => !x.is_last_one && x.number != null)) {
+      const g = m.get(p.number!);
+      m.set(p.number!, g ? { name: `${g.name} + ${p.name}`, value: g.value + p.value, count: g.count + 1 } : { name: p.name, value: p.value, count: 1 });
+    }
+    return m;
+  }, [prizes]);
+  // The other cards of a group won by an SP: "turn:number" → their rows.
+  const bonusByHit = useMemo(() => {
+    const m = new Map<string, Draw[]>();
+    for (const d of live.filter((x) => x.kind === "bonus")) m.set(`${d.turn_id}:${d.number}`, [...(m.get(`${d.turn_id}:${d.number}`) || []), d]);
+    return m;
+  }, [live]);
   const prizeById = useMemo(() => new Map(prizes.map((p) => [p.id, p])), [prizes]);
   const nameByTurn = useMemo(() => new Map(turns.map((t) => [t.id, t.player_name])), [turns]);
   const lastOnes = live.filter((d) => d.kind === "last_one");
@@ -684,8 +698,10 @@ export function EntryGrid({
               }
               const prize = d.prize_id ? prizeById.get(d.prize_id) : null;
               const { row, env } = fromSlot(d.slot_no!, per);
+              const extras = prize ? bonusByHit.get(`${d.turn_id}:${d.number}`) || [] : [];
               return (
-                <tr key={d.id} className={`border-t border-line/60 ${prize ? "bg-hit/10" : ""}`}>
+                <Fragment key={d.id}>
+                <tr className={`border-t border-line/60 ${prize ? "bg-hit/10" : ""}`}>
                   <td className="num whitespace-nowrap px-2 py-1.5 text-xs">
                     แถว {row} ซอง {env}
                   </td>
@@ -710,6 +726,7 @@ export function EntryGrid({
                     {prize ? (
                       <span>
                         <b className="text-hit">โดน!</b> {prize.name} <span className="num text-gold">{fmt(prize.value)}</span>
+                        {extras.length > 0 && <span className="ml-1 rounded bg-gold/20 px-1 text-[10px] font-bold text-gold">ได้ {extras.length + 1} ใบ</span>}
                       </span>
                     ) : (
                       <span className="text-muted">ไม่โดน{d.number == null ? " (ไม่ได้ใส่เลข)" : ""}</span>
@@ -725,6 +742,23 @@ export function EntryGrid({
                     </button>
                   </td>
                 </tr>
+                {extras.map((b) => (
+                  // Another card of the same winning number: the player chooses for each card.
+                  <tr key={b.id} className="bg-hit/10">
+                    <td className="px-2 py-1 text-right text-xs text-muted">↳</td>
+                    <td className="px-2 py-1 text-xs text-muted">ใบเพิ่มของเลขเดียวกัน</td>
+                    <td className="num px-2 py-1 font-semibold text-hit">{b.number}</td>
+                    <td className="px-2 py-1 text-xs">
+                      {prizeById.get(b.prize_id!)?.name} <span className="num text-gold">{fmt(prizeById.get(b.prize_id!)?.value)}</span>
+                    </td>
+                    <td className="px-2 py-1">
+                      {resolutionSelect(b)}
+                      {b.payout > 0 && <div className="num mt-0.5 text-xs text-good">ร้านจ่ายคืน {fmt(b.payout)}</div>}
+                    </td>
+                    <td></td>
+                  </tr>
+                ))}
+                </Fragment>
               );
             })}
             {lastOnes.map((lastOne) => (

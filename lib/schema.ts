@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS prizes (
   is_last_one BOOLEAN NOT NULL DEFAULT false,
   sort INTEGER NOT NULL DEFAULT 0
 );
-CREATE UNIQUE INDEX IF NOT EXISTS prizes_board_number ON prizes(board_id, number) WHERE number IS NOT NULL;
+-- Several cards may share one winning number (a prize group: "HIT 2 ใบ"), so the number is no longer unique.
+DROP INDEX IF EXISTS prizes_board_number;
+CREATE INDEX IF NOT EXISTS prizes_board_number_i ON prizes(board_id, number);
 ALTER TABLE prizes ADD COLUMN IF NOT EXISTS photo_id INTEGER;
 
 CREATE TABLE IF NOT EXISTS players (

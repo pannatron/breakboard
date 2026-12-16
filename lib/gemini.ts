@@ -58,15 +58,31 @@ function failed(e: unknown) {
   return err;
 }
 
-export async function geminiJson(parts: Part[], schema: object, tag: string, prefer: Prefer = "full"): Promise<{ model: string; data: unknown }> {
+/**
+ * opts.lowRes: Gemini looks at the pictures at medium resolution (about 256 tokens each instead of
+ * over 1,000, so far cheaper).
+ * Good enough to compare many candidates; not for reading small print.
+ */
+export async function geminiJson(
+  parts: Part[],
+  schema: object,
+  tag: string,
+  prefer: Prefer = "full",
+  opts: { lowRes?: boolean } = {},
+): Promise<{ model: string; data: unknown }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return withFallback(prefer, (ai: any, model) => jsonOn(ai, model, parts, schema, tag));
+  return withFallback(prefer, (ai: any, model) => jsonOn(ai, model, parts, schema, tag, opts.lowRes));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function jsonOn(ai: any, model: string, parts: Part[], schema: object, tag: string): Promise<{ model: string; data: unknown }> {
+async function jsonOn(ai: any, model: string, parts: Part[], schema: object, tag: string, lowRes?: boolean): Promise<{ model: string; data: unknown }> {
   const contents = [{ role: "user", parts }];
-  const base = { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0 };
+  const base = {
+    responseMimeType: "application/json",
+    responseJsonSchema: schema,
+    temperature: 0,
+    ...(lowRes ? { mediaResolution: "MEDIA_RESOLUTION_MEDIUM" } : {}),
+  };
   // Boxes come out best with little thinking; older models don't take the setting.
   for (const level of ["LOW", "DEFAULT"]) {
     try {

@@ -28,6 +28,7 @@ type Item = {
   searchJa: string;
   searchEn: string;
   setEn?: string;
+  group?: number | null; // the prize it belongs to ("No." in the shop's list); cards of one prize share the winning number
   cardNumber: string;
   year: number | null;
   cardLang: string;
@@ -130,7 +131,7 @@ export function PosterWizard() {
       .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
   };
 
-  type PlanCard = { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; setEn?: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean };
+  type PlanCard = { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; setEn?: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; group?: number | null; value: number | null; last: boolean };
   const plan = async () => {
     setErr("");
     setThinking(true);
@@ -206,7 +207,7 @@ export function PosterWizard() {
               const W = im.naturalWidth, H = im.naturalHeight;
               crop = { data: cropData(im, { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H }, true), from: "photo" };
             }
-            const it: Item = { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, setEn: c.setEn || "", cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
+            const it: Item = { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, setEn: c.setEn || "", group: c.group ?? null, cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
             got++;
             if (!c.last) hits++;
             setItems((x) => [...x, it]);
@@ -263,19 +264,48 @@ export function PosterWizard() {
     });
   // A board can have several LAST ONE prizes (all go to whoever buys the final SP).
   const setLast = (key: number, on: boolean) => set(key, on ? { last: true, number: null } : { last: false });
-  const sortByValue = () => setItems((x) => [...x].sort((a, b) => Number(a.last) - Number(b.last) || (b.value || 0) - (a.value || 0)));
+  // Cards of one prize (same "รางวัลที่", or already the same number) are won together and share a number.
+  const groupKey = (i: Item) => (i.group != null ? `g${i.group}` : i.number ? `n${i.number}` : `k${i.key}`);
+  const sortByValue = () =>
+    setItems((x) => {
+      const sum = new Map<string, number>();
+      for (const i of x) if (!i.last) sum.set(groupKey(i), (sum.get(groupKey(i)) || 0) + (i.value || 0));
+      const val = (i: Item) => (i.last ? 0 : sum.get(groupKey(i)) || 0);
+      return x
+        .map((i, idx) => ({ i, idx }))
+        .sort((a, b) => Number(a.i.last) - Number(b.i.last) || val(b.i) - val(a.i) || groupKey(a.i).localeCompare(groupKey(b.i)) || a.idx - b.idx)
+        .map(({ i }) => i);
+    });
   const fillNumbers = () => {
     const total = st.total_sp || 100;
-    const used = new Set(items.filter((i) => !i.last && i.number).map((i) => i.number!));
-    const need = items.filter((i) => !i.last && !i.number);
-    const free = spreadNumbers(need.length, total).map((n) => {
+    const regularNow = items.filter((i) => !i.last);
+    // A prize whose cards already have a number keeps it; the others get one each.
+    const known = new Map<string, number>();
+    for (const i of regularNow) if (i.number && !known.has(groupKey(i))) known.set(groupKey(i), i.number);
+    const used = new Set(known.values());
+    const needKeys = [...new Set(regularNow.filter((i) => !known.has(groupKey(i))).map(groupKey))];
+    const free = spreadNumbers(needKeys.length, total).map((n) => {
       // Step to the nearest free number when the spread lands on one the shop already chose.
       for (let d = 0; d < total; d++) for (const c of [n + d, n - d]) if (c >= 1 && c <= total && !used.has(c)) return used.add(c), c;
       return n;
     });
-    let k = 0;
-    setItems((x) => x.map((y) => (!y.last && !y.number ? { ...y, number: free[k++] } : y)));
+    needKeys.forEach((k, idx) => known.set(k, free[idx]));
+    setItems((x) => x.map((y) => (!y.last && !y.number ? { ...y, number: known.get(groupKey(y)) ?? null } : y)));
   };
+  /** Winning numbers in list order: 1, 2, 3… one per prize (cards of one prize share it). */
+  const sequenceNumbers = () => {
+    if (items.some((i) => !i.last && i.number) && !confirm("ใส่เลขรางวัลเรียง 1, 2, 3… ตามลำดับในรายการ แทนเลขที่มีอยู่?")) return;
+    const order: string[] = [];
+    for (const i of items) if (!i.last && !order.includes(groupKey(i))) order.push(groupKey(i));
+    // A prize keyed by its old number must not follow that number, only its place in the list.
+    setItems((x) => x.map((y) => (y.last ? y : { ...y, number: order.indexOf(groupKey(y)) + 1 })));
+  };
+  /** Changing "รางวัลที่": join that prize's number when its other cards have one. */
+  const setGroup = (key: number, group: number | null) =>
+    setItems((x) => {
+      const mate = group != null ? x.find((y) => y.key !== key && !y.last && y.group === group && y.number) : undefined;
+      return x.map((y) => (y.key === key ? { ...y, group, ...(mate ? { number: mate.number } : {}) } : y));
+    });
   const upload = async (key: number, f?: File | null) => {
     if (!f || !f.type.startsWith("image/")) return;
     set(key, { upload: { data: await shrinkImage(f), from: "upload" }, use: "upload" });
@@ -284,15 +314,22 @@ export function PosterWizard() {
   // Checks before the poster is made.
   const regular = items.filter((i) => !i.last);
   const nums = regular.map((i) => i.number).filter((n): n is number => !!n);
-  const dupes = nums.filter((n, i) => nums.indexOf(n) !== i);
+  // Same number on several cards = one prize group. Cards of one "รางวัลที่" must share a number.
+  const groupsByNumber = new Map<number, Item[]>();
+  for (const i of regular) if (i.number) groupsByNumber.set(i.number, [...(groupsByNumber.get(i.number) || []), i]);
+  const splitGroups = [...new Set(regular.filter((i) => i.group != null).map((i) => i.group!))].filter(
+    (g) => new Set(regular.filter((i) => i.group === g).map((i) => i.number ?? 0)).size > 1,
+  );
   const total = st.total_sp || 0;
   const problems: string[] = [];
   if (!items.length) problems.push("ยังไม่มีการ์ด");
   if (regular.some((i) => !i.number)) problems.push(`ยังไม่มีเลขรางวัล ${regular.filter((i) => !i.number).length} ใบ (กด 🎲 สุ่มเลขที่ว่าง)`);
-  if (dupes.length) problems.push(`เลขรางวัลซ้ำ: ${[...new Set(dupes)].join(", ")}`);
+  if (splitGroups.length) problems.push(`รางวัลที่ ${splitGroups.join(", ")} มีการ์ดหลายใบแต่เลขไม่ตรงกัน (การ์ดในรางวัลเดียวกันต้องใช้เลขเดียวกัน)`);
   if (nums.some((n) => n > total)) problems.push(`มีเลขรางวัลเกินจำนวน SP (${total})`);
   if (!st.price_per_sp) problems.push("ยังไม่ได้ใส่ราคา/SP");
   const warnings: string[] = [];
+  const multi = [...groupsByNumber].filter(([, l]) => l.length > 1);
+  if (multi.length) warnings.push(`รางวัลกลุ่ม (จับได้เลขนี้ได้ทุกใบ): ${multi.map(([n, l]) => `เลข ${n} = ${l.length} ใบ`).join(", ")}`);
   const noPrice = items.filter((i) => !i.value);
   if (noPrice.length) warnings.push(`ยังไม่มีราคา ${noPrice.length} ใบ: ${noPrice.map((i) => i.name.trim() || prizeFallbackName(i.number, i.last)).join(", ")}`);
   const notFound = items.filter((i) => i.found === null);
@@ -482,6 +519,9 @@ export function PosterWizard() {
         <button className="btn-ghost px-2.5 py-1 text-xs" onClick={fillNumbers} disabled={!regular.some((i) => !i.number)}>
           🎲 สุ่มเลขที่ว่าง
         </button>
+        <button className="btn-ghost px-2.5 py-1 text-xs" onClick={sequenceNumbers} disabled={!regular.length} title="เลขรางวัล 1, 2, 3… ตามลำดับในรายการ การ์ดที่อยู่รางวัลเดียวกันได้เลขเดียวกัน">
+          🔢 ใส่เลขเรียง 1, 2, 3…
+        </button>
         <button
           className="btn-ghost px-2.5 py-1 text-xs"
           onClick={() => setItems((x) => [...x, { key: nextKey++, name: "", value: null, number: null, last: false, searchJa: "", searchEn: "", cardNumber: "", year: null, cardLang: "ja", found: null, use: "found" }])}
@@ -565,7 +605,13 @@ export function PosterWizard() {
                   {!it.last && (
                     <label className="flex items-center gap-1">
                       เลข
-                      <input className="field num w-16 px-2 py-1" inputMode="numeric" value={it.number ?? ""} placeholder="-" onChange={(e) => set(it.key, { number: parseN(e.target.value) })} />
+                      <input className={`field num w-16 px-2 py-1 ${it.number && (groupsByNumber.get(it.number)?.length || 0) > 1 ? "border-gold text-gold" : ""}`} inputMode="numeric" value={it.number ?? ""} placeholder="-" onChange={(e) => set(it.key, { number: parseN(e.target.value) })} />
+                    </label>
+                  )}
+                  {!it.last && (
+                    <label className="flex items-center gap-1" title="ลำดับรางวัล (No. ในรายการ) การ์ดที่อยู่รางวัลเดียวกัน เช่น HIT 2 ใบ ใส่เลขนี้เหมือนกัน แล้วจะได้เลขรางวัลเดียวกัน">
+                      รางวัลที่
+                      <input className="field num w-12 px-2 py-1" inputMode="numeric" value={it.group ?? ""} placeholder="-" onChange={(e) => setGroup(it.key, parseN(e.target.value))} />
                     </label>
                   )}
                   <label className="flex items-center gap-1">

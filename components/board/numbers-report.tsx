@@ -11,7 +11,12 @@ export function NumbersReport({ data }: { data: BoardData }) {
   const live = draws.filter((d) => !d.voided && d.kind === "draw" && d.number != null);
   const byNumber = useMemo(() => new Map(live.map((d) => [d.number!, d])), [live]);
   const nameByTurn = useMemo(() => new Map(turns.map((t) => [t.id, t.player_name])), [turns]);
-  const prizeByNumber = new Map(prizes.filter((p) => !p.is_last_one).map((p) => [p.number!, p]));
+  // Several cards on one number (a prize group) show together.
+  const prizeByNumber = new Map<number, { name: string; value: number }>();
+  for (const p of prizes.filter((x) => !x.is_last_one && x.number != null)) {
+    const g = prizeByNumber.get(p.number!);
+    prizeByNumber.set(p.number!, g ? { name: `${g.name} + ${p.name}`, value: g.value + p.value } : { name: p.name, value: p.value });
+  }
   const numbers = Array.from({ length: board.total_sp }, (_, i) => i + 1);
   const remaining = numbers.filter((n) => !byNumber.has(n));
   const remainingPrizes = prizes.filter((p) => !p.is_last_one && !byNumber.has(p.number!)).sort((a, b) => a.number! - b.number!);

@@ -234,8 +234,10 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
   const respread = async () => {
     if (!data) return;
     if (!confirm("สุ่มเลขรางวัลใหม่ทั้งกระดาน ให้กระจายทุกช่วงและเลขท้ายไม่ซ้ำ?")) return;
-    const nums = spreadNumbers(regular.length, data.board.total_sp);
-    const numbers = Object.fromEntries(regular.map((p, i) => [String(p.id), nums[i]]));
+    // Cards that share a number (a prize group) get one new number together.
+    const groups = [...new Set(regular.map((p) => (p.number != null ? `n${p.number}` : `p${p.id}`)))];
+    const nums = spreadNumbers(groups.length, data.board.total_sp);
+    const numbers = Object.fromEntries(regular.map((p) => [String(p.id), nums[groups.indexOf(p.number != null ? `n${p.number}` : `p${p.id}`)]]));
     setBusy("กำลังสุ่มเลข...");
     try {
       await api(`/api/boards/${data.board.id}/renumber`, { method: "POST", json: { numbers } });
