@@ -139,67 +139,24 @@ function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number;
 }
 
 /**
- * Several cards of one prize in the space of one card: big, stepped diagonally like a hand of cards
- * (the first top left, the last bottom right) so the frame stays full and each card's top and left
- * edge still show. A "2 ใบ" tag in the free top-right corner.
+ * One prize in a PSA-style frame. w = the width of a one-card frame. A prize with several cards (a
+ * prize group, or all the LAST ONE cards) gets one wider frame with the cards side by side, each at
+ * full size: n cards take the room of n one-card frames plus the gaps between them (gap), so it can
+ * span grid columns exactly.
  */
-function CardFan({ items, w, h, k }: { items: PosterItem[]; w: number; h: number; k: number }) {
-  const n = Math.min(items.length, 3);
-  const pad = w * 0.02;
-  const cw = n === 2 ? w * 0.74 : w * 0.64; // each card
-  const chh = (cw * 940) / 674;
-  const dx = n > 1 ? (w - 2 * pad - cw) / (n - 1) : 0;
-  const dy = n > 1 ? (h - chh) / (n - 1) : 0;
-  return (
-    <div style={{ position: "relative", width: w, height: h }}>
-      {items.slice(0, n).map((it, i) => (
-        <div
-          key={it.id}
-          style={{
-            position: "absolute",
-            left: pad + dx * i,
-            top: dy * i,
-            transform: `rotate(${i === 0 ? -2 : i === n - 1 ? 2 : 0}deg)`,
-            zIndex: i + 1,
-            boxShadow: i ? "-4px -2px 12px rgba(0,0,0,.45)" : "0 3px 8px rgba(0,0,0,.35)",
-            borderRadius: Math.max(4, cw * 0.04),
-          }}
-        >
-          <CardArt item={it} w={cw} h={chh} />
-        </div>
-      ))}
-      <div
-        style={{
-          position: "absolute",
-          right: pad,
-          top: pad,
-          zIndex: 9,
-          padding: `${3 * k}px ${10 * k}px`,
-          borderRadius: 999,
-          background: "linear-gradient(180deg,#fff6b0,#ffcb05)",
-          border: `${1.5 * k}px solid #1b1b1b`,
-          fontFamily: M,
-          fontWeight: 900,
-          fontSize: 15 * k,
-          color: "#b5141f",
-          lineHeight: 1.1,
-        }}
-      >
-        {items.length} ใบ
-      </div>
-    </div>
-  );
-}
-
-function Slab({ item, w, kind, price, theme }: { item: PosterItem; w: number; kind: "hero" | "top" | "small" | "last"; price?: string; theme: Theme }) {
+function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: number; kind: "hero" | "top" | "small" | "last"; price?: string; theme: Theme; gap?: number }) {
   const k = w / 200;
+  const cards = [item, ...(item.extra || [])];
+  const n = cards.length;
   const cw = w - 14 * k;
+  const innerGap = (gap + 14 * k) * 0.55; // between cards inside the frame
+  const fw = n * cw + (n - 1) * innerGap + 14 * k; // the frame's width
   const ch = (cw * 940) / 674;
   const last = kind === "last";
   const gold = kind === "hero" || last;
   const ring = kind === "hero" ? theme.hero : last ? "0 0 0 4px #ffcb05,0 0 0 8px #8a5a12,0 0 0 11px #ffcb05,0 0 60px rgba(255,210,60,.95),0 16px 30px rgba(0,0,0,.55)" : theme.slab;
   return (
-    <div style={{ position: "relative", width: w, flex: "none" }}>
+    <div style={{ position: "relative", width: fw, flex: "none" }}>
       {last && (
         <div
           style={{
@@ -228,7 +185,7 @@ function Slab({ item, w, kind, price, theme }: { item: PosterItem; w: number; ki
       <div
         style={{
           position: "relative",
-          width: w,
+          width: fw,
           padding: `${7 * k}px ${7 * k}px ${9 * k}px`,
           borderRadius: 10 * k > 12 ? 12 : 10,
           background: gold ? "linear-gradient(165deg,#fffbe6 0%,#fff1b8 40%,#f0cf6a 100%)" : "linear-gradient(165deg,#ffffff 0%,#f1f2f6 40%,#d5d8e1 100%)",
@@ -282,8 +239,31 @@ function Slab({ item, w, kind, price, theme }: { item: PosterItem; w: number; ki
               {item.number ?? "-"}
             </div>
           )}
+          {n > 1 && !last && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                padding: `0 ${8 * k}px`,
+                borderRadius: 999,
+                background: "linear-gradient(180deg,#fff6b0,#ffcb05)",
+                border: `${2 * k}px solid #1a1a1a`,
+                fontFamily: M,
+                fontWeight: 900,
+                fontSize: 15 * k,
+                color: "#b5141f",
+                whiteSpace: "nowrap",
+              }}
+            >
+              ได้ {n} ใบ
+            </div>
+          )}
         </div>
-        {item.extra?.length ? <CardFan items={[item, ...item.extra]} w={cw} h={ch} k={k} /> : <CardArt item={item} w={cw} h={ch} last={last} />}
+        <div style={{ display: "flex", gap: innerGap }}>
+          {cards.map((c) => (
+            <CardArt key={c.id} item={c} w={cw} h={ch} last={last} />
+          ))}
+        </div>
       </div>
       {price && (kind === "hero" ? <Burst text={price} d={w * 0.5} style={{ right: -w * 0.12, bottom: w * 0.18 }} /> : <Burst text={price} d={w * 0.44} style={{ right: -w * 0.1, bottom: -w * 0.1 }} />)}
       {item.pop && (
@@ -634,13 +614,21 @@ function Banner({ d }: { d: PosterData }) {
 
 /* ---------- layouts ---------- */
 
+/** All LAST ONE cards in one frame (they all go to whoever buys the final SP), with their total value. */
+function lastGroup(lasts: PosterItem[]): PosterItem[] {
+  if (lasts.length < 2) return lasts;
+  return [{ ...lasts[0], extra: lasts.slice(1), value: lasts.reduce((t, x) => t + (x.value || 0), 0) }];
+}
+
 const priceOf = (d: PosterData, it: PosterItem) => (d.s.showPrices && it.value ? fmt(it.value) : undefined);
 
 function grid(items: PosterItem[], bw: number, cols: number, d: PosterData, gap: number) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${bw}px)`, gap, justifyContent: "center", padding: `${bw * 0.06}px ${bw * 0.1}px` }}>
       {items.map((it) => (
-        <Slab key={it.id} item={it} w={bw} kind="small" theme={d.theme} />
+        <div key={it.id} style={{ gridColumn: it.extra?.length ? `span ${Math.min(cols, 1 + it.extra.length)}` : undefined }}>
+          <Slab item={it} w={bw} kind="small" theme={d.theme} gap={gap} />
+        </div>
       ))}
     </div>
   );
@@ -691,8 +679,8 @@ function Horizontal({ d }: { d: PosterData }) {
       )}
       {lasts.length > 0 && (
         <div style={{ position: "absolute", right: 34, bottom: 34, zIndex: 7, display: "flex", gap: loGap, alignItems: "flex-end" }}>
-          {lasts.map((it) => (
-            <Slab key={it.id} item={it} w={loW} kind="last" price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
+          {lastGroup(lasts).map((it) => (
+            <Slab key={it.id} item={it} w={loW} kind="last" gap={loGap} price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
           ))}
         </div>
       )}
@@ -740,8 +728,8 @@ function Vertical({ d }: { d: PosterData }) {
           {(small.length > 0 || lasts.length > 0) && (
             <div style={{ display: "flex", alignItems: "center", gap: 26, marginTop: lasts.length ? 30 : 0 }}>
               {small.length > 0 && grid(small, bw, cols, d, 14)}
-              {lasts.map((it) => (
-                <Slab key={it.id} item={it} w={Math.round(bw * (lasts.length > 1 ? 1.7 : 2.05))} kind="last" price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
+              {lastGroup(lasts).map((it) => (
+                <Slab key={it.id} item={it} w={Math.round(bw * (lasts.length > 1 ? 1.7 : 2.05))} kind="last" gap={26} price={d.s.showLastPrice && it.value ? fmt(it.value) : undefined} theme={d.theme} />
               ))}
             </div>
           )}
