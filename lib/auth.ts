@@ -1,4 +1,6 @@
 // Signed tokens with Web Crypto (works in proxy.ts and route handlers).
+import { staffSessionOk } from "./users";
+
 export const SESSION_COOKIE = "bb_session";
 
 function secret(): string {
@@ -58,19 +60,6 @@ export async function verify(token: string | undefined | null): Promise<string |
 export type Role = "admin" | "staff";
 export type Session = { role: Role; name: string };
 
-/**
- * Staff accounts from the STAFF_ACCOUNTS setting, "name:password,name:password" (set on the server only).
- * Staff can run boards (sell, record draws, players, reports) but not the poster tools.
- */
-export function staffAccounts(): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const part of (process.env.STAFF_ACCOUNTS || "").split(",")) {
-    const i = part.indexOf(":");
-    if (i > 0) m.set(part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim());
-  }
-  return m;
-}
-
 export async function sessionToken(who: Session = { role: "admin", name: "admin" }): Promise<string> {
   return who.role === "admin" ? sign(`admin:${Date.now()}`) : sign(`staff:${who.name}:${Date.now()}`);
 }
@@ -84,8 +73,8 @@ export async function readSession(token: string | undefined): Promise<Session | 
   let m = v.match(/^admin:(\d+)$/);
   if (m) return Date.now() - Number(m[1]) < MAX_AGE ? { role: "admin", name: "admin" } : null;
   m = v.match(/^staff:([a-z0-9_.-]+):(\d+)$/);
-  // A staff member removed from STAFF_ACCOUNTS is logged out at once.
-  if (m && Date.now() - Number(m[2]) < MAX_AGE && staffAccounts().has(m[1])) return { role: "staff", name: m[1] };
+  // A staff account that was closed, or whose password was changed since, is logged out (see lib/users.ts).
+  if (m && Date.now() - Number(m[2]) < MAX_AGE && (await staffSessionOk(m[1], Number(m[2])).catch(() => false))) return { role: "staff", name: m[1] };
   return null;
 }
 
@@ -94,7 +83,7 @@ export async function isValidSession(token: string | undefined): Promise<boolean
 }
 
 /** Paths only the owner (admin) may use: the poster tools and what feeds them. */
-export const ADMIN_ONLY = [/^\/boards\/[^/]+\/poster/, /^\/api\/card-db\//, /^\/api\/boards\/[^/]+\/renumber/];
+export const ADMIN_ONLY = [/^\/boards\/[^/]+\/poster/, /^\/api\/card-db\//, /^\/api\/boards\/[^/]+\/renumber/, /^\/users/, /^\/api\/users/];
 
 /** Read-only report link for a player: payload "p:<id>:<month|all>" */
 export async function playerReportToken(playerId: number, month: string): Promise<string> {

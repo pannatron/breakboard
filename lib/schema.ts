@@ -132,4 +132,17 @@ DROP INDEX IF EXISTS players_name_lower;
 CREATE UNIQUE INDEX IF NOT EXISTS players_owner_name_lower ON players(owner, lower(name));
 CREATE INDEX IF NOT EXISTS boards_owner ON boards(owner);
 CREATE INDEX IF NOT EXISTS audit_logs_owner ON audit_logs(owner, id DESC);
+
+-- Staff accounts made in the app (the owner's "บัญชีผู้ใช้" page). Passwords are stored hashed
+-- (PBKDF2), never as text. Accounts in the STAFF_ACCOUNTS setting are copied in on first use.
+-- pw_changed_at: sessions signed before it are logged out (password changed or reset).
+CREATE TABLE IF NOT EXISTS users (
+  name TEXT PRIMARY KEY,
+  pass_hash TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  pw_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ
+);
 `;

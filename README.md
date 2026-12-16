@@ -19,6 +19,7 @@ npm run dev             # http://localhost:3000
 2. Vercel → Storage → Create → **Neon** (Postgres มีแพ็กฟรี) → Connect กับโปรเจกต์ ระบบจะใส่ `DATABASE_URL` ให้เอง
 3. Settings → Environment Variables ใส่
    - `ADMIN_PASSWORD` รหัสเข้าหลังบ้าน (**ต้องใส่** ไม่งั้นใครเปิดลิงก์ก็เข้าได้)
+   - บัญชีพนักงาน: เจ้าของร้านสร้าง/ตั้งรหัสใหม่/ปิดบัญชีได้ที่เมนู 👥 บัญชีผู้ใช้ (หน้า `/users`) พนักงานเปลี่ยนรหัสเองได้ที่ `/account` รหัสเก็บแบบเข้ารหัสในฐานข้อมูล · `STAFF_ACCOUNTS` แบบเดิม (`ชื่อ:รหัส,ชื่อ:รหัส`) ยังใช้ได้ แต่จะถูกคัดลอกเข้าฐานข้อมูลครั้งแรกแล้วจัดการที่หน้านั้นแทน
    - `SESSION_SECRET` สตริงสุ่มยาวๆ (เช่น `openssl rand -hex 32`)
    - `GEMINI_API_KEY` ขอฟรีที่ https://aistudio.google.com/apikey
 4. Redeploy ตารางในฐานข้อมูลจะถูกสร้างให้อัตโนมัติตอนเรียกใช้ครั้งแรก

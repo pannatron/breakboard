@@ -74,9 +74,20 @@ function WhoSwitch() {
   }, []);
   if (!c?.role) return null;
   if (c.role !== "admin")
-    return <span className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white">บัญชี: {c.user}</span>;
-  if (!c.users || c.users.length < 2) return null;
+    return (
+      <Link href="/account" title="เปลี่ยนรหัสผ่าน" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
+        บัญชี: {c.user} 🔑
+      </Link>
+    );
+  const users = (
+    <Link href="/users" title="สร้างบัญชีพนักงาน ตั้งรหัสใหม่" className="whitespace-nowrap rounded-md bg-black/25 px-2 py-1 text-xs text-white hover:bg-black/40">
+      👥 บัญชีผู้ใช้
+    </Link>
+  );
+  if (!c.users || c.users.length < 2) return users;
   return (
+    <>
+    {users}
     <select
       className="rounded-md border-0 bg-black/25 px-2 py-1 text-xs text-white"
       value={c.view || "all"}
@@ -93,5 +104,6 @@ function WhoSwitch() {
         </option>
       ))}
     </select>
+    </>
   );
 }

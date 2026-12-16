@@ -21,7 +21,8 @@ export async function proxy(req: NextRequest) {
     // Staff: the poster tools are locked for now.
     const posterNew = pathname === "/boards/new" && req.nextUrl.searchParams.get("poster") === "1";
     if (who.role === "staff" && (posterNew || ADMIN_ONLY.some((r) => r.test(pathname)))) {
-      if (pathname.startsWith("/api/")) return NextResponse.json({ error: "บัญชีนี้ยังใช้ระบบทำโปสเตอร์ไม่ได้" }, { status: 403 });
+      const msg = /^\/(api\/)?users/.test(pathname) ? "หน้านี้สำหรับเจ้าของร้านเท่านั้น" : "บัญชีนี้ยังใช้ระบบทำโปสเตอร์ไม่ได้";
+      if (pathname.startsWith("/api/")) return NextResponse.json({ error: msg }, { status: 403 });
       const url = req.nextUrl.clone();
       url.pathname = "/";
       url.search = "";

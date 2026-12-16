@@ -1,0 +1,25 @@
+// Reset a password, close/reopen an account, or change its note (admin only).
+import { handle } from "@/lib/api";
+import { audit } from "@/lib/data";
+import { checkName, setActive, setNote, setPassword } from "@/lib/users";
+import { userCall } from "@/lib/users-api";
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ name: string }> }) {
+  return handle(() =>
+    userCall(async () => {
+      const name = checkName(decodeURIComponent((await params).name));
+      const b = await req.json().catch(() => ({}));
+      if (b?.reset) {
+        const r = await setPassword(name, b.password ? String(b.password) : undefined);
+        await audit("user.password", `ตั้งรหัสผ่านใหม่ให้ ${name}`);
+        return { ok: true, ...r };
+      }
+      if (typeof b?.active === "boolean") {
+        await setActive(name, b.active);
+        await audit("user.active", `${b.active ? "เปิด" : "ปิด"}บัญชี ${name}`);
+      }
+      if (typeof b?.note === "string") await setNote(name, b.note);
+      return { ok: true };
+    }),
+  );
+}
