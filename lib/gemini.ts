@@ -32,10 +32,24 @@ export async function geminiJson(parts: Part[], schema: object, tag: string): Pr
     } catch (e) {
       console.log(`[breakboard] ${tag} ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
       if (String(e).includes("AI ตอบกลับ")) throw e;
-      if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error("AI ทำงานไม่สำเร็จ ลองใหม่อีกครั้ง");
+      if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error(whyFailed(e));
     }
   }
   throw new Error("AI ทำงานไม่สำเร็จ");
+}
+
+/** A message the shop can act on, from Gemini's error (quota, busy, key…), instead of a bare "failed". */
+export function whyFailed(e: unknown): string {
+  const s = String((e as Error)?.message || e);
+  if (/429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(s))
+    return /per.?day|daily|PerDay/i.test(s)
+      ? "AI ทำงานไม่สำเร็จ: โควต้า Gemini ของวันนี้เต็มแล้ว (key ฟรีมีจำกัดต่อวัน) รอพรุ่งนี้ หรือเปิดการชำระเงินที่ Google AI Studio"
+      : "AI ทำงานไม่สำเร็จ: เรียก Gemini ถี่เกินโควต้า รอสัก 1 นาทีแล้วลองใหม่ (ถ้าเป็นบ่อย โควต้าวันนี้อาจใกล้เต็ม)";
+  if (/503|UNAVAILABLE|overloaded/i.test(s)) return "AI ทำงานไม่สำเร็จ: Gemini ของ Google ไม่ว่างชั่วคราว ลองใหม่ในอีกสักครู่";
+  if (/API key|API_KEY|PERMISSION_DENIED|401|403/i.test(s)) return "AI ทำงานไม่สำเร็จ: GEMINI_API_KEY ใช้ไม่ได้ (หมดอายุหรือถูกปิด) ตรวจที่ Render";
+  if (/too large|payload|size|413|exceeds/i.test(s)) return "AI ทำงานไม่สำเร็จ: ไฟล์รูปรวมกันใหญ่เกินไป ลองลดจำนวนรูปหรือใช้รูปเล็กลง";
+  if (/timeout|timed out|ETIMEDOUT|deadline/i.test(s)) return "AI ทำงานไม่สำเร็จ: Gemini ตอบช้าเกินเวลา ลองใหม่อีกครั้ง";
+  return `AI ทำงานไม่สำเร็จ ลองใหม่อีกครั้ง (${s.replace(/\s+/g, " ").slice(0, 120)})`;
 }
 
 /**
@@ -82,12 +96,14 @@ export async function geminiStream(parts: Part[], schema: object, tag: string, o
     let text = "";
     try {
       const t0 = Date.now();
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
-      });
+      const stream = await busyRetry(() =>
+        ai.models.generateContentStream({
+          model,
+          contents,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
+        }),
+      );
       for await (const chunk of stream) {
         text += chunk.text || "";
         onText(text);
@@ -97,7 +113,7 @@ export async function geminiStream(parts: Part[], schema: object, tag: string, o
     } catch (e) {
       console.log(`[breakboard] ${tag} ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
       // Only retry when nothing came back yet (the setting wasn't accepted).
-      if (text || level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error("AI ทำงานไม่สำเร็จ ลองใหม่อีกครั้ง");
+      if (text || level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error(whyFailed(e));
     }
   }
   throw new Error("AI ทำงานไม่สำเร็จ");

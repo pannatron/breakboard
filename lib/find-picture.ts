@@ -200,14 +200,18 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     const t = await fetchCard(h);
     if (!t) return null;
     const data = await shrinkImage(t.blob);
-    step("ตรวจว่ารูปไม่มี SOLD OUT...");
-    const clean = await checkClean(c.name, data);
+    // Card databases and wikis never stamp SOLD OUT: only shop pictures need the extra AI look.
+    if (!fromDb(h)) step("ตรวจว่ารูปไม่มี SOLD OUT...");
+    const clean = fromDb(h) ? true : await checkClean(c.name, data);
     // Without the AI's word, only trust card databases (shops are where SOLD OUT pictures come from).
     if (clean === false || (clean === null && !fromDb(h))) return null;
     return { found: { data, from: "web", note }, full: t.fit === "full" && !t.small, h: t.h };
   };
 
+  // Each round is one AI call: at most 5 per card, so a long list doesn't use up the day's Gemini quota.
+  const MAX_ROUNDS = 5;
   const judgeRound = async (): Promise<Found | null> => {
+    if (round >= MAX_ROUNDS) return null;
     const batch = pool.filter((h) => !tried.has(h.image)).slice(0, 10);
     if (!batch.length) return null;
     batch.forEach((h) => tried.add(h.image));
@@ -236,7 +240,7 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
   };
 
   // Search, let the AI look, and keep going with other wordings until a clean picture of the same card turns up.
-  for (let qi = 0; qi < queries.length; qi++) {
+  for (let qi = 0; qi < queries.length && round < MAX_ROUNDS; qi++) {
     step(`ค้นเว็บ ${qi + 1}/${queries.length}...`);
     const res = await search(queries[qi]);
     if (res === null) break; // web search not set up
@@ -247,7 +251,7 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     if (got) return got;
   }
   // The searches are done: let the AI look through the rest of what they found (up to 3 more rounds).
-  for (let extra = 0; extra < 3 && pool.some((h) => !tried.has(h.image)); extra++) {
+  for (let extra = 0; extra < 3 && round < MAX_ROUNDS && pool.some((h) => !tried.has(h.image)); extra++) {
     const got = await judgeRound();
     if (got) return got;
   }
