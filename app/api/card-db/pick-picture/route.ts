@@ -51,12 +51,18 @@ export async function POST(req: Request) {
     if (!u) return null;
     const r = await safeFetchImage(u, 9000);
     const type = r.ok ? r.type.split(";")[0].trim() : "";
-    if (!r.ok || r.buf.byteLength > 2_500_000 || !/^image\/(jpeg|png|webp|heic|heif)$/.test(type)) return null;
+    if (!r.ok || r.buf.byteLength > 2_500_000 || !/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type)) return null;
     return { inlineData: { mimeType: type, data: Buffer.from(r.buf).toString("base64") } } as Part;
   };
   const imgs = await Promise.all(cands.map(async (c) => (await get(c.url)) || (await get(c.thumb || ""))));
   const parts: Part[] = [];
-  if (ref) parts.push({ text: "REFERENCE: the shop's real card (cut from a photo of its PSA slab):" }, ref);
+  if (ref)
+    parts.push(
+      {
+        text: "REFERENCE: the shop's real card, cut automatically from a photo of its PSA slab. The cut can be poor: rotated, blurry, glare, only part of the card, or even the wrong spot. Use it only for what it clearly shows; where it is unclear, decide from the card details given below (name, set, number, year, language) instead, and never reject a picture just because the reference is unclear.",
+      },
+      ref,
+    );
   const shown: number[] = [];
   imgs.forEach((p, i) => {
     if (!p) return;
@@ -67,7 +73,7 @@ export async function POST(req: Request) {
   parts.push({
     text: `The shop needs a clean picture of this exact card for a poster: "${name}".
 For every candidate, judge:
-- "same_card": true only if it is the SAME printing as ${ref ? "the REFERENCE" : "the card named above"}: same Pokémon and artwork, same set mark/symbol, same card number and language. A different artwork, an English or other-language printing of a Japanese card, a reprint with a different number or set, or a different variant (e.g. non-holo vs holo, regular vs full art) is NOT the same card.
+- "same_card": true only if it is the SAME printing as the card described above${ref ? " (and the REFERENCE, where it is clear)" : ""}: same Pokémon and artwork, same set mark/symbol, same card number and language. The candidate's title and file name help (e.g. a Bulbapedia file "CharizardSPromo143.jpg" is card 143/S-P). A different artwork, an English or other-language printing of a Japanese card, a reprint with a different number or set, or a different variant (e.g. non-holo vs holo, regular vs full art) is NOT the same card.
 - "full_card": true only if the picture shows the whole card face, straight on, filling most of the picture: a scan or a clean flat photo. False for a slab photo with the label, a card on a table or in a hand, several cards, a cropped card, or a tiny/blurry picture.
 - "clean": true only if the card's artwork and text are fully visible with nothing over them. False when the shop put anything on the card: a "SOLD OUT" / 売り切れ / 品切れ / 在庫なし / 完売 banner or stamp, a whited-out, greyed-out or faded card, a "NO IMAGE" / "画像準備中" placeholder, a big watermark or logo across the card, price tags or text boxes over the art.
 - "score": 0-100, how good it is as the poster picture (same_card, full_card and clean matter most; then sharpness).

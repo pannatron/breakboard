@@ -27,6 +27,7 @@ type Item = {
   last: boolean;
   searchJa: string;
   searchEn: string;
+  setEn?: string;
   cardNumber: string;
   year: number | null;
   cardLang: string;
@@ -129,7 +130,7 @@ export function PosterWizard() {
       .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
   };
 
-  type PlanCard = { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean };
+  type PlanCard = { photo: number | null; box: number[] | null; name: string; searchJa: string; searchEn: string; setEn?: string; cardNumber: string; year: number | null; cardLang: string; number: number | null; value: number | null; last: boolean };
   const plan = async () => {
     setErr("");
     setThinking(true);
@@ -205,7 +206,7 @@ export function PosterWizard() {
               const W = im.naturalWidth, H = im.naturalHeight;
               crop = { data: cropData(im, { x: (x0 / 1000) * W, y: (y0 / 1000) * H, w: ((x1 - x0) / 1000) * W, h: ((y1 - y0) / 1000) * H }, true), from: "photo" };
             }
-            const it: Item = { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
+            const it: Item = { key: nextKey++, name: c.name, value: c.value, number: c.number, last: c.last, searchJa: c.searchJa, searchEn: c.searchEn, setEn: c.setEn || "", cardNumber: c.cardNumber, year: c.year, cardLang: c.cardLang, crop, use: "found" };
             got++;
             if (!c.last) hits++;
             setItems((x) => [...x, it]);

@@ -26,6 +26,7 @@ const SCHEMA = {
           name: { type: "string" },
           search_ja: { type: "string" },
           search_en: { type: "string" },
+          set_en: { type: "string" },
           card_number: { type: "string" },
           year: num,
           card_lang: { type: "string" },
@@ -58,6 +59,7 @@ For each card:
 - "name": the name from the shop's list when there is one; otherwise the prize name the way Thai shops write it, in English capitals: Pokémon + variant + extras + year + #number, e.g. "CHARIZARD G LV.X 2009 #002", "FA/MEW EX 1ST ED. 2013 #024", "PIKACHU ART RARE 2025 #170", "UMBREON ex SAR 2024 #217". Use what the label says.
 - "search_ja": Japanese search words to find a picture of THIS printing on Japanese shop sites: the Japanese card name + the card number as printed (e.g. "リザードンG LV.X 002/016", "ミュウEX 024/020", "日本代表のピカチュウ 050/XY-P"). For non-Japanese cards use that language's name + number.
 - "search_en": English card name + variant only, no number or year (e.g. "Charizard G LV.X", "Mew EX").
+- "set_en": the English name of the set or product this printing came from, the way Bulbapedia and PSA labels name it, e.g. "Pokémon Song Best Collection CD promo" (PSA: CD PROMO), "Premium File 2 promo" (PSA: NEO 2 PROMO), "Charizard Half Deck", "S-P Promo" (PSA: S PROMO), "XY-P Promo", "SV-P Promo", "Shiny Treasure ex", "VMAX Climax". "" if unknown.
 - "card_number": the number printed on the card ("002", "024", "050/XY-P"), "" if unknown. "year": the year on the label, null if unknown. "card_lang": "ja", "en", "zh", "ko"... from the label or artwork.
 - "prize_number": the winning number ONLY if the shop's note or list says it. Positions like "top row left to right is No.37, 29, 99" refer to the photo layout. Otherwise null.
 - "value": the price in THB ONLY if the shop's note, typed list or list document says it. NEVER guess or estimate a price: null when not given.
@@ -87,6 +89,7 @@ function cleanCard(c: any, photos: number) {
     name: String(c.name || "").trim().slice(0, 120),
     searchJa: String(c.search_ja || "").slice(0, 120),
     searchEn: String(c.search_en || "").slice(0, 80),
+    setEn: String(c.set_en || "").slice(0, 80),
     cardNumber: String(c.card_number || "").slice(0, 20),
     year: n(c.year),
     cardLang: String(c.card_lang || "").slice(0, 5),

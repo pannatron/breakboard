@@ -2,11 +2,11 @@
 // 1. the free card database (only when the set era and card number both match),
 // 2. a web image search with the Japanese name + card number (full card, big enough, background trimmed).
 // Runs in the browser. Returns null when nothing good enough was found: the shop is told.
-import { cardImageData, numberOf, sameCardNumber, searchCards, yearGap, type CardLang } from "@/lib/carddb";
+import { cardImageData, numberOf, sameCardNumber, searchCards, searchOfficialJa, yearGap, type CardLang } from "@/lib/carddb";
 import { searchTextFor, shrinkImage } from "@/components/board/card-db-dialogs";
 import { trimCard } from "@/lib/card-trim";
 
-export type CardToFind = { name: string; searchJa: string; searchEn: string; cardNumber: string; year: number | null; cardLang: string };
+export type CardToFind = { name: string; searchJa: string; searchEn: string; setEn?: string; cardNumber: string; year: number | null; cardLang: string };
 export type Found = { data: string; from: "db" | "web"; note: string };
 
 /**
@@ -33,7 +33,7 @@ async function fromDatabase(c: CardToFind): Promise<Found | null> {
   return null;
 }
 
-type Hit = { title: string; source: string; thumb: string; image: string; fit?: string; small?: boolean; score?: number };
+type Hit = { title: string; source: string; thumb: string; image: string; fit?: string; small?: boolean; h?: number; score?: number };
 export type Verdict = { candidate: number; sameCard: boolean; fullCard: boolean; clean?: boolean; score: number; why: string };
 
 async function search(q: string): Promise<Hit[] | null> {
@@ -112,8 +112,56 @@ async function databaseHits(c: CardToFind): Promise<Hit[]> {
 }
 
 const DB_SOURCE = "ฐานข้อมูลการ์ด";
-/** Card databases never put "SOLD OUT" on a picture; shop listings do. */
-const fromDb = (h: Hit) => h.source === DB_SOURCE || h.source === "pokemon-card.com";
+/** Card databases and wikis never put "SOLD OUT" on a picture; shop listings do. */
+const fromDb = (h: Hit) => h.source === DB_SOURCE || h.source === "pokemon-card.com" || h.source === "bulbapedia";
+
+/** "/api/card-db/image?u=https%3A…" → the picture's own address (the AI's server fetches it directly). */
+const unproxy = (u: string) => (u.startsWith("/api/card-db/image?u=") ? decodeURIComponent(u.slice("/api/card-db/image?u=".length)) : u);
+
+/**
+ * Bulbapedia scans: old Japanese promos (CD promo, Premium File), Half Decks, XY-P / S-P promos…
+ * that the card databases and shop searches miss. Uses the English name + the set from the label.
+ */
+async function bulbapediaHits(c: CardToFind): Promise<Hit[]> {
+  const name = c.searchEn.trim();
+  if (!name) return [];
+  const q = new URLSearchParams({ name, set: c.setEn || "", num: c.cardNumber || "", year: c.year ? String(c.year) : "" });
+  const r = await fetch(`/api/card-db/bulbapedia?${q}`).catch(() => null);
+  if (!r?.ok) return [];
+  return (((await r.json()) as { results?: Hit[] }).results || []).slice(0, 8);
+}
+
+/**
+ * The official Japanese site (pokemon-card.com, about 2007 on): clean scans, including half decks and
+ * promos. It lists no card numbers, so the Pokémon's Japanese name is searched and the AI picks the print.
+ */
+async function officialHits(c: CardToFind): Promise<Hit[]> {
+  if (c.cardLang && c.cardLang !== "ja") return [];
+  if (c.year && c.year < 2006) return []; // older cards aren't on the site
+  const kana = (c.searchJa.match(/[\u30A0-\u30FF]{2,}/) || [])[0];
+  if (!kana) return [];
+  const found = await searchOfficialJa(kana, { year: c.year, limit: 60 }).catch(() => []);
+  // The variant written in the name (G, LV.X, GX, V, ex…) ranks prints that have it first. Not a filter:
+  // the site leaves some out of the name (both リザードンG and its LV.X are listed as "リザードンG[ギンガ]").
+  const tags = (c.searchJa + " " + c.searchEn).toUpperCase().match(/\bLV\.?X\b|\bGX\b|\bVMAX\b|\bVSTAR\b|\bEX\b|\bV\b|\bBREAK\b|\bG\b/g) || [];
+  const flat = (s: string) => s.toUpperCase().replace(/[\s.[\]［］ギンガ]/g, "");
+  const want = [...new Set(tags.map((t) => t.replace(".", "")))];
+  // Promo code from the number ("143/S-P" → "S-P"): its folder on the site first.
+  const promo = (c.cardNumber.match(/\/\s*([A-Za-z]+-?P)\b/) || [])[1]?.toUpperCase().replace("-", "");
+  const tagFit = (n: string) => want.filter((t) => flat(n).includes(t)).length;
+  const inPromo = (setId: string) => Number(!!promo && setId.toUpperCase().replace("-", "").startsWith(promo));
+  return found
+    .filter((o) => o.full)
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => inPromo(b.o.setId) - inPromo(a.o.setId) || tagFit(b.o.name) - tagFit(a.o.name) || a.i - b.i)
+    .slice(0, 6)
+    .map(({ o }) => o)
+    .map((o) => ({ title: `${o.name} (${o.setId})`, source: "pokemon-card.com", thumb: unproxy(o.thumb || o.full!), image: unproxy(o.full!), score: 85 }));
+}
+
+/** What the AI is told about the card: name, set, number and year from the label. */
+const describe = (c: CardToFind) =>
+  [c.name, c.setEn && `set/product: ${c.setEn}`, c.cardNumber && `card number: ${c.cardNumber}`, c.year && `year: ${c.year}`, c.cardLang && `language: ${c.cardLang}`].filter(Boolean).join(" · ");
 
 /**
  * Look closely at the one picture that would be used: anything over the card (a "SOLD OUT" stamp…)?
@@ -137,13 +185,18 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
   if (!queries.length) return null;
   const tried = new Set<string>();
   // Every picture found so far and not checked yet: a search returns up to 40, the AI looks at 10 a round.
-  let pool: Hit[] = await databaseHits(c);
-  let small: Found | null = null;
+  step("ค้นฐานข้อมูล / Bulbapedia / เว็บทางการ...");
+  const [db, bulba, official] = await Promise.all([databaseHits(c), bulbapediaHits(c).catch(() => []), officialHits(c).catch(() => [])]);
+  let pool: Hit[] = [...db, ...bulba, ...official].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const desc = describe(c);
+  // The right card in a smaller picture: used when no big picture of it turns up (better than nothing,
+  // and the shop said it beats the slab photo). The tallest one is kept.
+  let small: { found: Found; h: number } | null = null;
   let aiFails = 0;
   let round = 0;
 
   /** Download, trim and make sure nothing covers the card. Returns the picture, or null to try the next one. */
-  const take = async (h: Hit, note: string): Promise<{ found: Found; full: boolean } | null> => {
+  const take = async (h: Hit, note: string): Promise<{ found: Found; full: boolean; h: number } | null> => {
     const t = await fetchCard(h);
     if (!t) return null;
     const data = await shrinkImage(t.blob);
@@ -151,7 +204,7 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     const clean = await checkClean(c.name, data);
     // Without the AI's word, only trust card databases (shops are where SOLD OUT pictures come from).
     if (clean === false || (clean === null && !fromDb(h))) return null;
-    return { found: { data, from: "web", note }, full: t.fit === "full" && !t.small };
+    return { found: { data, from: "web", note }, full: t.fit === "full" && !t.small, h: t.h };
   };
 
   const judgeRound = async (): Promise<Found | null> => {
@@ -160,7 +213,7 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     batch.forEach((h) => tried.add(h.image));
     round++;
     step(`AI ตรวจรูป รอบ ${round}...`);
-    const verdicts = aiFails < 2 ? await judgePictures(c.name, batch, reference) : null;
+    const verdicts = aiFails < 2 ? await judgePictures(desc, batch, reference) : null;
     if (!verdicts) {
       aiFails++;
       // Without the AI, only card-database pictures of the right shape are safe to use.
@@ -176,7 +229,8 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
       const got = h && (await take(h, `AI ✓ ${h.source}`));
       if (!got) continue;
       if (got.full) return got.found;
-      small ||= { ...got.found, note: `${got.found.note} (รูปเล็ก)` };
+      // Too tiny to print (under 260 px tall), or cut off: keep looking, but remember the best one.
+      if (got.h >= 260 && (!small || got.h > small.h)) small = { found: { ...got.found, note: `${got.found.note} (รูปเล็ก)` }, h: got.h };
     }
     return null;
   };
@@ -186,7 +240,8 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     step(`ค้นเว็บ ${qi + 1}/${queries.length}...`);
     const res = await search(queries[qi]);
     if (res === null) break; // web search not set up
-    const fresh = res.filter((h) => !h.small && !SOLD.test(h.title) && !tried.has(h.image) && !pool.some((p) => p.image === h.image));
+    // Small pictures stay in (lower down): the right card in a small picture beats the wrong card in a big one.
+    const fresh = res.filter((h) => !(h.h && h.h < 260) && !SOLD.test(h.title) && !tried.has(h.image) && !pool.some((p) => p.image === h.image));
     pool = [...pool, ...fresh].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     const got = await judgeRound();
     if (got) return got;
@@ -196,6 +251,6 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     const got = await judgeRound();
     if (got) return got;
   }
-  // Only a small picture of the right card: the shop's own photo is sharper, when there is one.
-  return reference ? null : small;
+  // Only a small picture of the right card turned up: use it (the shop can still switch to its slab photo).
+  return (small as { found: Found } | null)?.found ?? null;
 }
