@@ -52,9 +52,9 @@ export async function POST(req: Request) {
     if (!r.ok || r.buf.byteLength > 2_500_000 || !/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type)) return null;
     return { inlineData: { mimeType: type, data: Buffer.from(r.buf).toString("base64") } } as Part;
   };
-  // The search preview is plenty to compare cards and costs far fewer AI tokens; the picture that is
-  // finally used gets its own close look for SOLD OUT stamps and framing (check-clean).
-  const imgs = await Promise.all(cands.map(async (c) => (await get(c.thumb || "")) || (await get(c.url))));
+  // The picture that would be saved, at its normal size: the AI needs the details (set mark, number,
+  // era) to tell prints apart; the search preview only when the full picture can't be fetched.
+  const imgs = await Promise.all(cands.map(async (c) => (await get(c.url)) || (await get(c.thumb || ""))));
   const parts: Part[] = [];
   if (ref)
     parts.push(
@@ -82,7 +82,7 @@ Return every candidate number you were shown, best first.`,
   });
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await geminiJson(parts, SCHEMA, "pick-picture", picturePrefer(), { lowRes: true });
+    const { data } = await geminiJson(parts, SCHEMA, "pick-picture", picturePrefer());
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ranking = (Array.isArray((data as any)?.ranking) ? (data as any).ranking : [])
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
