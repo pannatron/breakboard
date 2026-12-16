@@ -145,4 +145,7 @@ CREATE TABLE IF NOT EXISTS users (
   pw_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_login_at TIMESTAMPTZ
 );
+-- A copy of the password the owner can read back on the "บัญชีผู้ใช้" page (the owner asked for this),
+-- encrypted with AES-GCM using SESSION_SECRET. Login still checks pass_hash.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pass_enc TEXT;
 `;

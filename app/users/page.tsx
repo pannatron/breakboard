@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, Badge, Empty, ErrorBox, thaiDate } from "@/components/ui";
 
-type User = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null };
+type User = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null };
 type Shown = { name: string; password: string; isNew: boolean };
 
 export default function UsersPage() {
@@ -14,6 +14,14 @@ export default function UsersPage() {
   const [form, setForm] = useState({ name: "", password: "", note: "" });
   const [shown, setShown] = useState<Shown | null>(null);
   const [copied, setCopied] = useState(false);
+  const [seen, setSeen] = useState<Record<string, boolean>>({});
+  const [copiedRow, setCopiedRow] = useState<string | null>(null);
+  const copyRow = async (u: User) => {
+    if (!u.password) return;
+    await navigator.clipboard.writeText(`ชื่อผู้ใช้: ${u.name}\nรหัสผ่าน: ${u.password}\nเข้าที่: ${location.origin}/login`).catch(() => {});
+    setCopiedRow(u.name);
+    setTimeout(() => setCopiedRow(null), 1500);
+  };
 
   const load = () =>
     api<User[]>("/api/users")
@@ -76,7 +84,7 @@ export default function UsersPage() {
       <div>
         <h1 className="text-2xl">บัญชีผู้ใช้</h1>
         <p className="text-sm text-muted">
-          บัญชีพนักงาน/ร้านลูก แต่ละบัญชีมีกระดาน ผู้เล่น และ Log ของตัวเอง เจ้าของร้านเลือกดูได้ทุกบัญชีที่เมนูด้านบน · บัญชีพนักงานยังใช้ระบบทำโปสเตอร์ไม่ได้
+          บัญชีพนักงาน/ร้านลูก แต่ละบัญชีมีกระดาน ผู้เล่น และ Log ของตัวเอง ดูรหัสได้ที่ปุ่ม 👁 (เห็นเฉพาะเจ้าของร้าน) เจ้าของร้านเลือกดูได้ทุกบัญชีที่เมนูด้านบน · บัญชีพนักงานยังใช้ระบบทำโปสเตอร์ไม่ได้
         </p>
       </div>
 
@@ -91,7 +99,7 @@ export default function UsersPage() {
               รหัสผ่าน: <b className="num select-all rounded bg-panel2 px-2 py-0.5 text-lg tracking-wider">{shown.password}</b>
             </div>
           </div>
-          <p className="text-xs text-warn">รหัสนี้แสดงครั้งเดียว ระบบเก็บแบบเข้ารหัส เปิดดูทีหลังไม่ได้ ถ้าลืมให้กด &quot;ตั้งรหัสใหม่&quot;</p>
+          <p className="text-xs text-muted">ดูรหัสของทุกบัญชีได้อีกในตารางด้านล่าง (ปุ่ม 👁)</p>
           <div className="flex gap-2">
             <button className="btn-gold" onClick={copy}>
               {copied ? "คัดลอกแล้ว ✓" : "คัดลอกไปส่งให้พนักงาน"}
@@ -114,11 +122,12 @@ export default function UsersPage() {
         >
           <label className="block">
             <span className="label">ชื่อผู้ใช้ (a-z 0-9)</span>
-            <input className="field" placeholder="เช่น ton" autoComplete="off" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase().replace(/\s/g, "") })} />
+            <input className="field" placeholder="เช่น ton" name="bb-new-staff-name" autoComplete="off" data-1p-ignore data-lpignore="true" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase().replace(/\s/g, "") })} />
           </label>
           <label className="block">
             <span className="label">รหัสผ่าน (เว้นว่าง = สุ่มให้)</span>
-            <input className="field" placeholder="อย่างน้อย 6 ตัว" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            {/* A plain text box (not type=password) so browsers don't fill in a saved password here. */}
+            <input className="field" placeholder="อย่างน้อย 6 ตัว" type="text" name="bb-new-staff-pass" autoComplete="off" spellCheck={false} data-1p-ignore data-lpignore="true" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </label>
           <label className="block">
             <span className="label">หมายเหตุ (ไม่ใส่ก็ได้)</span>
@@ -141,6 +150,7 @@ export default function UsersPage() {
             <thead>
               <tr className="text-left text-xs text-muted">
                 <th className="px-4 py-2">ชื่อผู้ใช้</th>
+                <th className="px-2 py-2">รหัสผ่าน</th>
                 <th className="px-2 py-2">เข้าระบบล่าสุด</th>
                 <th className="px-2 py-2">เปลี่ยนรหัสล่าสุด</th>
                 <th className="px-4 py-2 text-right"></th>
@@ -157,6 +167,21 @@ export default function UsersPage() {
                     <button className="text-left text-xs text-muted hover:text-gold" onClick={() => editNote(u)} title="แก้หมายเหตุ">
                       {u.note || "+ หมายเหตุ"}
                     </button>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    {u.password ? (
+                      <div className="flex items-center gap-1">
+                        <span className="num min-w-[6.5rem] select-all text-sm tracking-wider">{seen[u.name] ? u.password : "••••••••"}</span>
+                        <button className="rounded px-1 text-sm hover:bg-white/10" title={seen[u.name] ? "ซ่อนรหัส" : "ดูรหัส"} onClick={() => setSeen((s) => ({ ...s, [u.name]: !s[u.name] }))}>
+                          {seen[u.name] ? "🙈" : "👁"}
+                        </button>
+                        <button className="rounded px-1 text-xs text-muted hover:bg-white/10" title="คัดลอกชื่อผู้ใช้+รหัส" onClick={() => copyRow(u)}>
+                          {copiedRow === u.name ? "✓" : "📋"}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted" title="บัญชีที่สร้างก่อนมีปุ่มดูรหัส กด ตั้งรหัสใหม่ แล้วจะดูได้">— กดตั้งรหัสใหม่</span>
+                    )}
                   </td>
                   <td className="px-2 py-2.5 text-xs text-muted">{u.last_login_at ? thaiDate(u.last_login_at) : "ยังไม่เคยเข้า"}</td>
                   <td className="px-2 py-2.5 text-xs text-muted">{thaiDate(u.pw_changed_at)}</td>

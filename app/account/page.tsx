@@ -9,6 +9,7 @@ export default function AccountPage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
 
   useEffect(() => {
     api<{ role: string | null; user: string | null }>("/api/config").then(setMe);
@@ -57,7 +58,12 @@ export default function AccountPage() {
           save();
         }}
       >
-        <h2 className="font-semibold">เปลี่ยนรหัสผ่าน</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">เปลี่ยนรหัสผ่าน</h2>
+          <button type="button" className="text-sm text-muted hover:text-gold" onClick={() => setShow((v) => !v)}>
+            {show ? "🙈 ซ่อนรหัส" : "👁 ดูรหัสที่พิมพ์"}
+          </button>
+        </div>
         {(
           [
             ["current", "รหัสผ่านเดิม", "current-password"],
@@ -67,7 +73,7 @@ export default function AccountPage() {
         ).map(([k, label, ac]) => (
           <label key={k} className="block">
             <span className="label">{label}</span>
-            <input type="password" className="field" autoComplete={ac} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+            <input type={show ? "text" : "password"} className="field" autoComplete={ac} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
           </label>
         ))}
         <ErrorBox error={error} />

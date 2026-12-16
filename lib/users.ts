@@ -1,6 +1,6 @@
 // Staff accounts kept in the database, managed by the owner on the "บัญชีผู้ใช้" page.
-// Passwords are hashed with PBKDF2 (Web Crypto) and can't be read back: the owner resets one
-// and sees the new password once. The owner (admin) still signs in with ADMIN_PASSWORD.
+// Login checks a PBKDF2 hash. The owner also wanted to see each password, so a copy is kept
+// encrypted (AES-GCM, key from SESSION_SECRET) and shown only on the owner's page. The owner (admin) still signs in with ADMIN_PASSWORD.
 // Used by proxy.ts too, so it only depends on the database helper.
 import { q, q1 } from "./db";
 
@@ -12,7 +12,7 @@ export class UserError extends Error {
   }
 }
 
-export type UserRow = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null };
+export type UserRow = { name: string; active: boolean; note: string | null; created_at: string; pw_changed_at: string; last_login_at: string | null; password: string | null };
 
 const NAME_RE = /^[a-z0-9_.-]{2,32}$/;
 const ITER = 120_000;
@@ -27,6 +27,33 @@ function unhex(s: string) {
 async function derive(password: string, salt: Uint8Array, iter: number) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: iter }, key, 256));
+}
+
+/* ---------- The readable copy for the owner ---------- */
+
+let aesKey: Promise<CryptoKey> | null = null;
+function key() {
+  // Same secret as the session cookies. If it changes, old copies can't be read (the page shows "—" until a reset).
+  const secret = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || "breakboard-dev-secret";
+  aesKey ||= crypto.subtle
+    .digest("SHA-256", new TextEncoder().encode(`breakboard-user-passwords:${secret}`))
+    .then((raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]));
+  return aesKey;
+}
+async function seal(password: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(), new TextEncoder().encode(password));
+  return `aes$${hex(iv)}$${hex(ct)}`;
+}
+async function unseal(stored: string | null): Promise<string | null> {
+  const [kind, iv, ct] = String(stored || "").split("$");
+  if (kind !== "aes" || !ct) return null;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unhex(iv) as BufferSource }, await key(), unhex(ct) as BufferSource);
+    return new TextDecoder().decode(pt);
+  } catch {
+    return null;
+  }
 }
 
 /** "pbkdf2$iterations$salt$hash" */
@@ -81,8 +108,10 @@ export function seedFromEnv() {
   g.__bbUsersSeeded ||= (async () => {
     for (const [name, pass] of envAccounts()) {
       if (!NAME_RE.test(name) || !pass || name === "admin") continue;
-      const has = await q1(`SELECT 1 FROM users WHERE name=$1`, [name]);
-      if (!has) await q(`INSERT INTO users(name, pass_hash, note, pw_changed_at) VALUES ($1,$2,'จาก STAFF_ACCOUNTS',$3) ON CONFLICT (name) DO NOTHING`, [name, await hashPassword(pass), new Date().toISOString()]);
+      const has = await q1<{ pass_hash: string; pass_enc: string | null }>(`SELECT pass_hash, pass_enc FROM users WHERE name=$1`, [name]);
+      // Copied in before passwords could be shown: add the readable copy if the password is still this one.
+      if (has && !has.pass_enc && (await checkHash(pass, has.pass_hash))) await q(`UPDATE users SET pass_enc=$1 WHERE name=$2`, [await seal(pass), name]);
+      if (!has) await q(`INSERT INTO users(name, pass_hash, pass_enc, note, pw_changed_at) VALUES ($1,$2,$3,'จาก STAFF_ACCOUNTS',$4) ON CONFLICT (name) DO NOTHING`, [name, await hashPassword(pass), await seal(pass), new Date().toISOString()]);
     }
   })().catch((e) => {
     g.__bbUsersSeeded = undefined;
@@ -129,9 +158,13 @@ export async function checkLogin(rawName: string, password: string) {
   return u.name;
 }
 
+/** For the owner's page only (/api/users is admin only): includes each readable password. */
 export async function listUsers(): Promise<UserRow[]> {
   await seedFromEnv();
-  return q<UserRow>(`SELECT name, active, note, created_at, pw_changed_at, last_login_at FROM users ORDER BY active DESC, name`);
+  const rows = await q<Omit<UserRow, "password"> & { pass_enc: string | null }>(
+    `SELECT name, active, note, created_at, pw_changed_at, last_login_at, pass_enc FROM users ORDER BY active DESC, name`,
+  );
+  return Promise.all(rows.map(async ({ pass_enc, ...r }) => ({ ...r, password: await unseal(pass_enc) })));
 }
 
 export async function userNames(): Promise<string[]> {
@@ -145,7 +178,7 @@ export async function createUser(rawName: string, password?: string, note?: stri
   const name = checkName(rawName);
   const pass = password ? checkPassword(password) : randomPassword();
   if (await q1(`SELECT 1 FROM users WHERE name=$1`, [name])) throw new UserError(`มีบัญชี "${name}" อยู่แล้ว`);
-  await q(`INSERT INTO users(name, pass_hash, note, pw_changed_at) VALUES ($1,$2,$3,$4)`, [name, await hashPassword(pass), note?.trim() || null, new Date().toISOString()]);
+  await q(`INSERT INTO users(name, pass_hash, pass_enc, note, pw_changed_at) VALUES ($1,$2,$3,$4,$5)`, [name, await hashPassword(pass), await seal(pass), note?.trim() || null, new Date().toISOString()]);
   forget(name);
   return { name, password: pass };
 }
@@ -154,7 +187,7 @@ export async function createUser(rawName: string, password?: string, note?: stri
 export async function setPassword(name: string, password?: string) {
   const pass = password ? checkPassword(password) : randomPassword();
   // The app server's clock (not the database's): sessions are signed with the same clock.
-  const r = await q(`UPDATE users SET pass_hash=$1, pw_changed_at=$3 WHERE name=$2 RETURNING name`, [await hashPassword(pass), name, new Date().toISOString()]);
+  const r = await q(`UPDATE users SET pass_hash=$1, pass_enc=$4, pw_changed_at=$3 WHERE name=$2 RETURNING name`, [await hashPassword(pass), name, new Date().toISOString(), await seal(pass)]);
   if (!r.length) throw new UserError("ไม่พบบัญชีนี้", 404);
   forget(name);
   return { name, password: pass };

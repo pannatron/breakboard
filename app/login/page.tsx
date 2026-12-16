@@ -6,6 +6,7 @@ function LoginForm() {
   const sp = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -36,7 +37,18 @@ function LoginForm() {
       </div>
       <div>
         <label className="label">รหัสผ่าน</label>
-        <input className="field" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <div className="relative">
+          <input className="field pr-11" type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button
+            type="button"
+            className="absolute inset-y-0 right-0 grid w-10 place-items-center text-lg opacity-70 hover:opacity-100"
+            title={show ? "ซ่อนรหัสผ่าน" : "ดูรหัสผ่านที่พิมพ์"}
+            aria-label={show ? "ซ่อนรหัสผ่าน" : "ดูรหัสผ่านที่พิมพ์"}
+            onClick={() => setShow((v) => !v)}
+          >
+            {show ? "🙈" : "👁"}
+          </button>
+        </div>
       </div>
       {error && <p className="text-sm text-hit">{error}</p>}
       <button className="btn-gold w-full" disabled={busy}>
