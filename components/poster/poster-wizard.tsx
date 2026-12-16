@@ -359,9 +359,22 @@ export function PosterWizard() {
       // LAST ONE prizes have no number: match them to the saved ones in the same order.
       const savedLasts = d.prizes.filter((x) => x.is_last_one);
       const lastIndex = new Map(items.filter((i) => i.last).map((i, k) => [i.key, k]));
+      // Several cards can share a number (a prize group): match them to the saved prizes of that
+      // number in list order, so each card keeps its own picture.
+      const savedByNumber = new Map<number, typeof d.prizes>();
+      for (const x of d.prizes) if (!x.is_last_one && x.number != null) savedByNumber.set(x.number, [...(savedByNumber.get(x.number) || []), x]);
+      const nthOfNumber = new Map(items.filter((i) => !i.last && i.number != null).map((i) => [i.key, 0]));
+      {
+        const seen = new Map<number, number>();
+        for (const i of items) if (!i.last && i.number != null) {
+          const k = seen.get(i.number) || 0;
+          nthOfNumber.set(i.key, k);
+          seen.set(i.number, k + 1);
+        }
+      }
       for (const it of withPic) {
         setBusy(`กำลังใส่รูปการ์ด ${++n}/${withPic.length}`);
-        const p = it.last ? savedLasts[lastIndex.get(it.key) ?? -1] : d.prizes.find((x) => !x.is_last_one && x.number === it.number);
+        const p = it.last ? savedLasts[lastIndex.get(it.key) ?? -1] : savedByNumber.get(it.number ?? -1)?.[nthOfNumber.get(it.key) ?? 0];
         if (!p) continue;
         const ph = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: it.name.trim() || prizeFallbackName(it.number, it.last), data: picOf(it)!.data } });
         await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { photo_id: ph.id } });

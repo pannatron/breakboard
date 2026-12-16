@@ -139,51 +139,48 @@ function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number;
 }
 
 /**
- * Several cards of one prize in the space of one card: smaller, side by side, overlapping a little
- * and tilted apart like a hand of cards, so each one is still easy to see. A "2 ใบ" tag on top.
+ * Several cards of one prize in the space of one card: big, stepped diagonally like a hand of cards
+ * (the first top left, the last bottom right) so the frame stays full and each card's top and left
+ * edge still show. A "2 ใบ" tag in the free top-right corner.
  */
 function CardFan({ items, w, h, k }: { items: PosterItem[]; w: number; h: number; k: number }) {
   const n = Math.min(items.length, 3);
-  const pad = w * 0.035; // keeps the tilted corners inside the slab
-  const cw = n === 2 ? w * 0.6 : w * 0.47; // each card
+  const pad = w * 0.02;
+  const cw = n === 2 ? w * 0.74 : w * 0.64; // each card
   const chh = (cw * 940) / 674;
-  const step = n > 1 ? (w - 2 * pad - cw) / (n - 1) : 0; // 2 cards: they overlap by about a sixth
-  const tilt = n === 2 ? 4 : 6;
+  const dx = n > 1 ? (w - 2 * pad - cw) / (n - 1) : 0;
+  const dy = n > 1 ? (h - chh) / (n - 1) : 0;
   return (
     <div style={{ position: "relative", width: w, height: h }}>
-      {items.slice(0, n).map((it, i) => {
-        const a = n === 1 ? 0 : -tilt + (2 * tilt * i) / (n - 1);
-        return (
-          <div
-            key={it.id}
-            style={{
-              position: "absolute",
-              left: pad + step * i,
-              top: (h - chh) * 0.62 + Math.abs(a) * k * 0.6,
-              transform: `rotate(${a}deg)`,
-              transformOrigin: "50% 90%",
-              zIndex: i + 1,
-              boxShadow: "0 4px 10px rgba(0,0,0,.45)",
-              borderRadius: Math.max(4, cw * 0.04),
-            }}
-          >
-            <CardArt item={it} w={cw} h={chh} />
-          </div>
-        );
-      })}
+      {items.slice(0, n).map((it, i) => (
+        <div
+          key={it.id}
+          style={{
+            position: "absolute",
+            left: pad + dx * i,
+            top: dy * i,
+            transform: `rotate(${i === 0 ? -2 : i === n - 1 ? 2 : 0}deg)`,
+            zIndex: i + 1,
+            boxShadow: i ? "-4px -2px 12px rgba(0,0,0,.45)" : "0 3px 8px rgba(0,0,0,.35)",
+            borderRadius: Math.max(4, cw * 0.04),
+          }}
+        >
+          <CardArt item={it} w={cw} h={chh} />
+        </div>
+      ))}
       <div
         style={{
           position: "absolute",
-          left: 0,
-          top: 0,
+          right: pad,
+          top: pad,
           zIndex: 9,
-          padding: `${2 * k}px ${8 * k}px`,
+          padding: `${3 * k}px ${10 * k}px`,
           borderRadius: 999,
           background: "linear-gradient(180deg,#fff6b0,#ffcb05)",
           border: `${1.5 * k}px solid #1b1b1b`,
           fontFamily: M,
           fontWeight: 900,
-          fontSize: 13 * k,
+          fontSize: 15 * k,
           color: "#b5141f",
           lineHeight: 1.1,
         }}
