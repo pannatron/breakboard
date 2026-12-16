@@ -2,7 +2,7 @@
 // will be used (after trimming) and say whether anything covers the card (e.g. a shop's
 // "SOLD OUT" stamp) and whether it is a clean upright picture of the whole card (not a photo of
 // it on a table). One picture per call, so the AI looks at it closely. Admin only (all of /api/card-db/ is).
-import { geminiJson, imagePart } from "@/lib/gemini";
+import { geminiJson, imagePart, picturePrefer } from "@/lib/gemini";
 
 export const maxDuration = 60;
 
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       ],
       SCHEMA,
       "check-clean",
-      "lite",
+      picturePrefer(),
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = data as any;

@@ -8,6 +8,12 @@ import { parseJsonLoose, pickGeminiModel } from "./extract";
 export type Part = { inlineData: { mimeType: string; data: string } } | { text: string };
 export type Prefer = "full" | "lite";
 
+/**
+ * Which model checks card pictures (the most calls): Flash-Lite by default (cheapest, biggest quota);
+ * GEMINI_PICTURE_MODEL=full on the server uses regular Flash (judges framing and prints more carefully).
+ */
+export const picturePrefer = (): Prefer => ((process.env.GEMINI_PICTURE_MODEL || "").toLowerCase() === "full" ? "full" : "lite");
+
 const quotaHit = (e: unknown) => /429|RESOURCE_EXHAUSTED|quota/i.test(String((e as Error)?.message || e));
 // Model → when it ran out. A day quota lasts until the reset, a minute one a minute: 15 minutes is a fair middle.
 const g = globalThis as unknown as { __bbGeminiOut?: Map<string, number> };

@@ -2,7 +2,7 @@
 // one shows the SAME card as the shop's real slab (same artwork, set mark and card number), as a
 // clean picture of the whole card. The crop of the shop's own slab photo is the reference, when there
 // is one. Admin only (all of /api/card-db/ is).
-import { geminiJson, imagePart, type Part } from "@/lib/gemini";
+import { geminiJson, imagePart, picturePrefer, type Part } from "@/lib/gemini";
 import { safeFetchImage } from "@/lib/safe-fetch";
 
 export const maxDuration = 60;
@@ -82,7 +82,7 @@ Return every candidate number you were shown, best first.`,
   });
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await geminiJson(parts, SCHEMA, "pick-picture", "lite");
+    const { data } = await geminiJson(parts, SCHEMA, "pick-picture", picturePrefer());
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ranking = (Array.isArray((data as any)?.ranking) ? (data as any).ranking : [])
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
