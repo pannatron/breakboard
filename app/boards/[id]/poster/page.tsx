@@ -102,7 +102,18 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
         pop: s.pop[String(p.id)]?.trim() || undefined,
       });
       const promo = [...(board.promos || [])].filter((x) => x.sp > 1 && x.price > 0).sort((a, b) => a.sp - b.sp)[0];
-      const featured = Math.max(0, Math.min(5, s.featured, regular.length));
+      // Cards that share a winning number are one prize (a group, "HIT 2 ใบ"): one slab, the cards
+      // fanned inside it, one price for all of them. Placed where its first card is.
+      const groups: PosterItem[] = [];
+      for (const p of regular) {
+        const g = p.number != null ? groups.find((x) => x.number === p.number) : undefined;
+        if (!g) groups.push(item(p));
+        else {
+          g.extra = [...(g.extra || []), item(p)];
+          g.value += p.value;
+        }
+      }
+      const featured = Math.max(0, Math.min(5, s.featured, groups.length));
       return {
         w: dim.w,
         h: dim.h,
@@ -112,9 +123,9 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
         totalSp: board.total_sp,
         buyback: board.buyback_amount,
         deal: promo ? { n: promo.sp, old: promo.sp * board.price_per_sp, now: promo.price, save: promo.sp * board.price_per_sp - promo.price } : null,
-        hits: regular.length,
-        top: regular.slice(0, featured).map(item),
-        small: regular.slice(featured).map(item),
+        hits: groups.length,
+        top: groups.slice(0, featured),
+        small: groups.slice(featured),
         lasts: lastPrizes.map(item),
       };
     },

@@ -53,6 +53,8 @@ export async function shrinkImage(blob: Blob, maxSide = 900) {
 /** Turn a shop's prize name ("FA/MEW EX 1ST ED. 2013 #024") into a search text ("MEW EX #024"). */
 export function searchTextFor(name: string) {
   return name
+    // Thai nicknames shops give cards ("จูมงชมพู") are on no card site: they only spoil the search.
+    .replace(/[\u0E00-\u0E7F]+/g, " ")
     .replace(/\b(19|20)\d{2}\b/g, " ")
     .replace(/\bPSA\s*\d*\b/gi, " ")
     .replace(/\b1ST\s*ED(ITION)?\.?/gi, " ")

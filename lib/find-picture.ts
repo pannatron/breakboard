@@ -96,12 +96,14 @@ export function sureNumber(cardNumber: string): string {
 
 /** The search words to try, best first: each round costs one web search (and AI checks only while new pictures turn up). */
 function queriesFor(c: CardToFind): string[] {
-  const rawJa = c.searchJa.trim();
+  // Thai shop nicknames ("จูมงชมพู") are on no card site: leave them out of every search.
+  const noThai = (s: string) => s.replace(/[\u0E00-\u0E7F]+/g, " ").replace(/\s+/g, " ").trim();
+  const rawJa = noThai(c.searchJa);
   const jaNoNum = rawJa.replace(/\b\d{1,3}\s*\/\s*[\w-]+|#?\b\d{3}\b/g, "").replace(/\s+/g, " ").trim();
   const num = sureNumber(c.cardNumber);
   // The Japanese words with the number we trust, never a guessed total ("トサキント 022", not "022/087").
   const ja = [jaNoNum, num].filter(Boolean).join(" ") || rawJa;
-  const enName = c.searchEn.trim();
+  const enName = noThai(c.searchEn);
   const en = [enName, num, c.year, c.cardLang === "ja" ? "japanese" : "", "pokemon card"].filter(Boolean).join(" ");
   const qs = [
     ja,

@@ -7,7 +7,17 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { fmt, prizeFallbackName } from "@/lib/calc";
 import type { PosterSettings, Theme } from "./themes";
 
-export type PosterItem = { id: number; number: number | null; name: string; value: number; photo?: string | null; pop?: string };
+export type PosterItem = {
+  id: number;
+  number: number | null;
+  name: string;
+  /** For a prize group: the value of all its cards together. */
+  value: number;
+  photo?: string | null;
+  pop?: string;
+  /** The other cards won with the same number (a prize group), fanned beside this one. */
+  extra?: PosterItem[];
+};
 export type PosterData = {
   w: number;
   h: number;
@@ -128,6 +138,62 @@ function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number;
   );
 }
 
+/**
+ * Several cards of one prize in the space of one card: smaller, side by side, overlapping a little
+ * and tilted apart like a hand of cards, so each one is still easy to see. A "2 ใบ" tag on top.
+ */
+function CardFan({ items, w, h, k }: { items: PosterItem[]; w: number; h: number; k: number }) {
+  const n = Math.min(items.length, 3);
+  const pad = w * 0.035; // keeps the tilted corners inside the slab
+  const cw = n === 2 ? w * 0.6 : w * 0.47; // each card
+  const chh = (cw * 940) / 674;
+  const step = n > 1 ? (w - 2 * pad - cw) / (n - 1) : 0; // 2 cards: they overlap by about a sixth
+  const tilt = n === 2 ? 4 : 6;
+  return (
+    <div style={{ position: "relative", width: w, height: h }}>
+      {items.slice(0, n).map((it, i) => {
+        const a = n === 1 ? 0 : -tilt + (2 * tilt * i) / (n - 1);
+        return (
+          <div
+            key={it.id}
+            style={{
+              position: "absolute",
+              left: pad + step * i,
+              top: (h - chh) * 0.62 + Math.abs(a) * k * 0.6,
+              transform: `rotate(${a}deg)`,
+              transformOrigin: "50% 90%",
+              zIndex: i + 1,
+              boxShadow: "0 4px 10px rgba(0,0,0,.45)",
+              borderRadius: Math.max(4, cw * 0.04),
+            }}
+          >
+            <CardArt item={it} w={cw} h={chh} />
+          </div>
+        );
+      })}
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          zIndex: 9,
+          padding: `${2 * k}px ${8 * k}px`,
+          borderRadius: 999,
+          background: "linear-gradient(180deg,#fff6b0,#ffcb05)",
+          border: `${1.5 * k}px solid #1b1b1b`,
+          fontFamily: M,
+          fontWeight: 900,
+          fontSize: 13 * k,
+          color: "#b5141f",
+          lineHeight: 1.1,
+        }}
+      >
+        {items.length} ใบ
+      </div>
+    </div>
+  );
+}
+
 function Slab({ item, w, kind, price, theme }: { item: PosterItem; w: number; kind: "hero" | "top" | "small" | "last"; price?: string; theme: Theme }) {
   const k = w / 200;
   const cw = w - 14 * k;
@@ -220,7 +286,7 @@ function Slab({ item, w, kind, price, theme }: { item: PosterItem; w: number; ki
             </div>
           )}
         </div>
-        <CardArt item={item} w={cw} h={ch} last={last} />
+        {item.extra?.length ? <CardFan items={[item, ...item.extra]} w={cw} h={ch} k={k} /> : <CardArt item={item} w={cw} h={ch} last={last} />}
       </div>
       {price && (kind === "hero" ? <Burst text={price} d={w * 0.5} style={{ right: -w * 0.12, bottom: w * 0.18 }} /> : <Burst text={price} d={w * 0.44} style={{ right: -w * 0.1, bottom: -w * 0.1 }} />)}
       {item.pop && (
