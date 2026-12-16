@@ -84,15 +84,29 @@ async function fetchCard(h: Hit) {
 // Listings that show a sold-out picture instead of the card.
 const SOLD = /sold\s*out|売り切れ|品切れ|在庫なし|在庫切れ|完売/i;
 
+/**
+ * The card number we can trust. PSA labels show only "#022": a "/092" after it was the AI's guess
+ * (and a wrong one finds nothing and rejects the right picture), so a "/total" is dropped. A promo
+ * code ("050/XY-P", "143/S-P") is printed on the label and kept.
+ */
+export function sureNumber(cardNumber: string): string {
+  const n = (cardNumber || "").trim();
+  return /\/\s*\d+\s*$/.test(n) ? n.replace(/\s*\/.*$/, "") : n;
+}
+
 /** The search words to try, best first: each round costs one web search (and AI checks only while new pictures turn up). */
 function queriesFor(c: CardToFind): string[] {
-  const ja = c.searchJa.trim();
-  const jaNoNum = ja.replace(/\b\d{1,3}\s*\/\s*[\w-]+|#?\b\d{3}\b/g, "").replace(/\s+/g, " ").trim();
-  const num = c.cardNumber.trim();
+  const rawJa = c.searchJa.trim();
+  const jaNoNum = rawJa.replace(/\b\d{1,3}\s*\/\s*[\w-]+|#?\b\d{3}\b/g, "").replace(/\s+/g, " ").trim();
+  const num = sureNumber(c.cardNumber);
+  // The Japanese words with the number we trust, never a guessed total ("トサキント 022", not "022/087").
+  const ja = [jaNoNum, num].filter(Boolean).join(" ") || rawJa;
   const enName = c.searchEn.trim();
   const en = [enName, num, c.year, c.cardLang === "ja" ? "japanese" : "", "pokemon card"].filter(Boolean).join(" ");
   const qs = [
     ja,
+    // The set's name finds old prints well ("Goldeen The Town on No Map 022").
+    enName && c.setEn ? `${enName} ${c.setEn} ${num} ${c.cardLang === "ja" ? "japanese" : ""}` : "",
     ja && `${ja} ポケモンカード`,
     en,
     // Fewer words find more: the name with only the card number, in each language.
@@ -143,7 +157,7 @@ const unproxy = (u: string) => (u.startsWith("/api/card-db/image?u=") ? decodeUR
 async function bulbapediaHits(c: CardToFind): Promise<Hit[]> {
   const name = c.searchEn.trim();
   if (!name || /^(zh|ko|th)/i.test(c.cardLang || "")) return []; // Bulbapedia has English and Japanese prints
-  const q = new URLSearchParams({ name, set: c.setEn || "", num: c.cardNumber || "", year: c.year ? String(c.year) : "" });
+  const q = new URLSearchParams({ name, set: c.setEn || "", num: sureNumber(c.cardNumber), year: c.year ? String(c.year) : "" });
   const r = await fetch(`/api/card-db/bulbapedia?${q}`).catch(() => null);
   if (!r?.ok) return [];
   return (((await r.json()) as { results?: Hit[] }).results || []).slice(0, 8);
@@ -179,7 +193,15 @@ async function officialHits(c: CardToFind): Promise<Hit[]> {
 
 /** What the AI is told about the card: name, set, number and year from the label. */
 const describe = (c: CardToFind) =>
-  [c.name, c.setEn && `set/product: ${c.setEn}`, c.cardNumber && `card number: ${c.cardNumber}`, c.year && `year: ${c.year}`, c.cardLang && `language: ${c.cardLang}`].filter(Boolean).join(" · ");
+  [
+    c.name,
+    c.setEn && `set/product: ${c.setEn} (may be a guess)`,
+    sureNumber(c.cardNumber) && `card number starts with: ${sureNumber(c.cardNumber)} (the set total after "/" is not known)`,
+    c.year && `year: ${c.year}`,
+    c.cardLang && `language: ${c.cardLang}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 /**
  * Look closely at the one picture that would be used: anything over the card (a "SOLD OUT" stamp…)?
