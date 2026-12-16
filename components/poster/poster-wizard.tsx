@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/components/ui";
-import { spreadNumbers } from "@/lib/calc";
+import { prizeFallbackName, spreadNumbers } from "@/lib/calc";
 import { cropData } from "@/components/board/crop-from-photo";
 import { Modal, searchTextFor, shrinkImage } from "@/components/board/card-db-dialogs";
 import { findPicture } from "@/lib/find-picture";
@@ -287,16 +287,15 @@ export function PosterWizard() {
   const total = st.total_sp || 0;
   const problems: string[] = [];
   if (!items.length) problems.push("ยังไม่มีการ์ด");
-  if (items.some((i) => !i.name.trim())) problems.push("มีการ์ดที่ยังไม่มีชื่อ");
   if (regular.some((i) => !i.number)) problems.push(`ยังไม่มีเลขรางวัล ${regular.filter((i) => !i.number).length} ใบ (กด 🎲 สุ่มเลขที่ว่าง)`);
   if (dupes.length) problems.push(`เลขรางวัลซ้ำ: ${[...new Set(dupes)].join(", ")}`);
   if (nums.some((n) => n > total)) problems.push(`มีเลขรางวัลเกินจำนวน SP (${total})`);
   if (!st.price_per_sp) problems.push("ยังไม่ได้ใส่ราคา/SP");
   const warnings: string[] = [];
   const noPrice = items.filter((i) => !i.value);
-  if (noPrice.length) warnings.push(`ยังไม่มีราคา ${noPrice.length} ใบ: ${noPrice.map((i) => i.name).join(", ")}`);
+  if (noPrice.length) warnings.push(`ยังไม่มีราคา ${noPrice.length} ใบ: ${noPrice.map((i) => i.name.trim() || prizeFallbackName(i.number, i.last)).join(", ")}`);
   const notFound = items.filter((i) => i.found === null);
-  if (notFound.length) warnings.push(`หารูปการ์ดไม่เจอ ${notFound.length} ใบ: ${notFound.map((i) => i.name).join(", ")}${notFound.some((i) => i.crop) ? " (ใช้รูปถ่ายจริงแทน)" : ""}`);
+  if (notFound.length) warnings.push(`หารูปการ์ดไม่เจอ ${notFound.length} ใบ: ${notFound.map((i) => i.name.trim() || prizeFallbackName(i.number, i.last)).join(", ")}${notFound.some((i) => i.crop) ? " (ใช้รูปถ่ายจริงแทน)" : ""}`);
   const looking = items.filter((i) => i.found === undefined).length;
 
   const create = async () => {
@@ -326,7 +325,7 @@ export function PosterWizard() {
         setBusy(`กำลังใส่รูปการ์ด ${++n}/${withPic.length}`);
         const p = it.last ? savedLasts[lastIndex.get(it.key) ?? -1] : d.prizes.find((x) => !x.is_last_one && x.number === it.number);
         if (!p) continue;
-        const ph = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: it.name, data: picOf(it)!.data } });
+        const ph = await api<{ id: number }>(`/api/card-photos`, { method: "POST", json: { name: it.name.trim() || prizeFallbackName(it.number, it.last), data: picOf(it)!.data } });
         await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { photo_id: ph.id } });
       }
       router.push(`/boards/${id}/poster`);
@@ -555,7 +554,7 @@ export function PosterWizard() {
               <div className="min-w-[14rem] flex-1 space-y-1.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted">{i + 1}.</span>
-                  <input className="field w-full text-sm font-medium" value={it.name} placeholder="ชื่อการ์ด เช่น CHARIZARD G LV.X 2009 #002" onChange={(e) => set(it.key, { name: e.target.value })} />
+                  <input className="field w-full text-sm font-medium" value={it.name} placeholder="ชื่อการ์ด (ไม่ใส่ก็ได้) เช่น CHARIZARD G LV.X 2009 #002" onChange={(e) => set(it.key, { name: e.target.value })} />
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <label className="flex items-center gap-1">

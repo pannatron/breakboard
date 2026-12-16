@@ -4,7 +4,7 @@
 // featured prizes go big along the top, the rest sit in grids beside or below the price ball,
 // and the LAST ONE gets its own gold slab.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { fmt } from "@/lib/calc";
+import { fmt, prizeFallbackName } from "@/lib/calc";
 import type { PosterSettings, Theme } from "./themes";
 
 export type PosterItem = { id: number; number: number | null; name: string; value: number; photo?: string | null; pop?: string };
@@ -120,7 +120,10 @@ function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number;
       }}
     >
       <div style={{ fontFamily: F, fontWeight: 700, fontSize: w * 0.34, lineHeight: 1, opacity: 0.35 }}>{last ? "★" : item.number ?? "?"}</div>
-      <div style={{ fontFamily: M, fontWeight: 800, fontSize: Math.max(9, w * 0.085), lineHeight: 1.2, overflow: "hidden", maxHeight: h * 0.45 }}>{item.name}</div>
+      <div style={{ fontFamily: M, fontWeight: 800, fontSize: Math.max(9, w * 0.085), lineHeight: 1.2, overflow: "hidden", maxHeight: h * 0.45 }}>
+        {/* A prize saved without a name shows only its number here. */}
+        {item.name === prizeFallbackName(item.number, !!last) ? "" : item.name}
+      </div>
     </div>
   );
 }

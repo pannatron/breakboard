@@ -75,6 +75,10 @@ export type Turn = {
 };
 
 /** Envelope position: slot_no 1..N is stored; staff talk in "row R, envelope E". */
+/** The name a prize gets when the shop left it empty (only a picture is known). */
+export const prizeFallbackName = (number: number | null | undefined, isLastOne: boolean) =>
+  isLastOne ? "LAST ONE" : number ? `รางวัลเลข ${number}` : "รางวัล";
+
 export const perRow = (b: { slots_per_row?: number | null }) => Math.max(1, b.slots_per_row || 10);
 export const toSlot = (row: number, env: number, per: number) => (row - 1) * per + env;
 export const fromSlot = (slot: number, per: number) => ({ row: Math.floor((slot - 1) / per) + 1, env: ((slot - 1) % per) + 1 });

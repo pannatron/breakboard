@@ -5,6 +5,7 @@ import {
   drawEconomics,
   monthRange,
   perRow,
+  prizeFallbackName,
   turnPrice,
   slotLabel,
   type Board,
@@ -95,7 +96,8 @@ export function validateBoardInput(b: BoardInput) {
   if (!(b.total_sp > 0 && b.total_sp <= 2000)) throw new AppError("จำนวน SP ต้องอยู่ระหว่าง 1-2000");
   const seen = new Set<number>();
   for (const p of b.prizes) {
-    if (!p.name?.trim()) throw new AppError("การ์ดรางวัลทุกใบต้องมีชื่อ");
+    // The card's name is optional (the shop may only have its picture): it gets a plain name instead.
+    if (!p.name?.trim()) p.name = prizeFallbackName(p.number, p.is_last_one);
     if (p.is_last_one) continue;
     if (p.number == null || !Number.isInteger(p.number)) throw new AppError(`การ์ด "${p.name}" ยังไม่มีเลขรางวัล`);
     if (p.number < 1 || p.number > b.total_sp) throw new AppError(`เลข ${p.number} อยู่นอกช่วง 1-${b.total_sp}`);
@@ -220,7 +222,7 @@ async function checkPrizeNumber(boardId: number, number: number, exceptPrizeId: 
 }
 
 export async function addPrize(boardId: number, input: { number: number; name: string; value: number; photo_id?: number | null }) {
-  if (!input.name?.trim()) throw new AppError("ใส่ชื่อรางวัล");
+  if (!input.name?.trim()) input = { ...input, name: prizeFallbackName(Number(input.number), false) };
   await ownBoard(boardId);
   await checkPrizeNumber(boardId, Number(input.number), null);
   const sort = await q1(`SELECT COALESCE(MAX(sort),0)::int + 1 AS s FROM prizes WHERE board_id=$1`, [boardId]);
@@ -267,8 +269,10 @@ export async function updatePrize(prizeId: number, patch: { name?: string; value
     await checkPrizeNumber(p.board_id, Number(patch.number), prizeId);
     await q(`UPDATE prizes SET number=$1 WHERE id=$2`, [Number(patch.number), prizeId]);
   }
+  // A name cleared to nothing goes back to the plain name ("รางวัลเลข 12").
+  const newName = patch.name == null ? null : patch.name.trim() || prizeFallbackName(patch.number ?? p.number, p.is_last_one);
   await q(`UPDATE prizes SET name=COALESCE($1,name), value=COALESCE($2,value) WHERE id=$3`, [
-    patch.name ?? null,
+    newName,
     patch.value != null ? Math.round(patch.value) : null,
     prizeId,
   ]);
@@ -1081,8 +1085,7 @@ export async function listLogs(opts: { boardId?: number; playerId?: number; limi
 /* ---------------- Card photo library (the shop's own photos) ---------------- */
 
 export async function addCardPhoto(name: string, data: string) {
-  name = (name || "").trim();
-  if (!name) throw new AppError("ใส่ชื่อการ์ด");
+  name = (name || "").trim() || "การ์ดรางวัล";
   if (!/^data:image\/(jpeg|png|webp);base64,/.test(data)) throw new AppError("ไฟล์รูปไม่ถูกต้อง");
   if (data.length > 1_500_000) throw new AppError("รูปใหญ่เกินไป");
   const r = await q1<{ id: number }>(`INSERT INTO card_photos (name, data) VALUES ($1,$2) RETURNING id`, [name, data]);

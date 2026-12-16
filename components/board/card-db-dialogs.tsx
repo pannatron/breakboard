@@ -299,7 +299,6 @@ export function AddPrizeFromDb({ boardId, totalSp, usedNumbers, onClose, onDone 
   const save = async () => {
     setErr("");
     if (!card) return;
-    if (!name.trim()) return setErr("ใส่ชื่อรางวัล");
     const n = Number(number);
     if (!Number.isInteger(n) || n < 1 || n > totalSp) return setErr(`เลขรางวัลต้องอยู่ระหว่าง 1-${totalSp}`);
     if (usedNumbers.includes(n)) return setErr(`เลข ${n} มีรางวัลอื่นใช้แล้ว`);

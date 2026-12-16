@@ -329,6 +329,7 @@ export const EN: Record<string, string> = {
   "กำไรที่คาดไว้ต่ำกว่า 12%": "Expected profit below 12%",
   "บาท · ขายต่อจนหมดคาดว่า": "THB · selling out is expected to",
   "ถ้าขายจนหมด (คาดเฉลี่ย)": "If sold out (expected average)",
+  "ชื่อการ์ด (ไม่ใส่ก็ได้) เช่น CHARIZARD G LV.X 2009 #002": "Card name (optional), e.g. CHARIZARD G LV.X 2009 #002",
   "ค้นฐานข้อมูล...": "Searching the card database...",
   "ตรวจว่ารูปไม่มี SOLD OUT...": "Checking for SOLD OUT marks...",
   "เริ่มหา...": "Starting...",

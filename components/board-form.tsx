@@ -222,9 +222,9 @@ export function validateDraft(d: BoardDraftState): string | null {
   if (!(d.total_sp > 0)) return "กรุณาใส่จำนวน SP";
   const nums = new Set<number>();
   for (const p of d.prizes) {
-    if (!p.name.trim()) return "การ์ดรางวัลทุกใบต้องมีชื่อ";
+    // The card's name is optional: an empty one is saved as "รางวัลเลข N".
     if (p.is_last_one) continue;
-    if (p.number == null) return `การ์ด "${p.name}" ยังไม่มีเลขรางวัล`;
+    if (p.number == null) return `การ์ด "${p.name.trim() || "ที่ไม่มีชื่อ"}" ยังไม่มีเลขรางวัล`;
     if (p.number < 1 || p.number > d.total_sp) return `เลขรางวัล ${p.number} อยู่นอกช่วง 1-${d.total_sp}`;
     if (nums.has(p.number)) return `เลขรางวัล ${p.number} ซ้ำกัน`;
     nums.add(p.number);

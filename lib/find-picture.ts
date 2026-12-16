@@ -15,6 +15,8 @@ export type Found = { data: string; from: "db" | "web"; note: string };
  */
 export async function findPicture(c: CardToFind, reference?: string, onStep?: (text: string) => void): Promise<Found | null> {
   const step = (t: string) => onStep?.(t);
+  // No name at all (the shop only has the picture): nothing to search for.
+  if (![c.name, c.searchJa, c.searchEn].some((x) => x?.trim())) return null;
   step("ค้นฐานข้อมูล...");
   return (await fromDatabase(c).catch(() => null)) || (await fromWeb(c, reference, step).catch(() => null));
 }
