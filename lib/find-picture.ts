@@ -13,8 +13,10 @@ export type Found = { data: string; from: "db" | "web"; note: string };
  * `reference`: the card cut from the shop's own slab photo (a data URL), so the AI can check that a
  * picture from the web is the same printing.
  */
-export async function findPicture(c: CardToFind, reference?: string): Promise<Found | null> {
-  return (await fromDatabase(c).catch(() => null)) || (await fromWeb(c, reference).catch(() => null));
+export async function findPicture(c: CardToFind, reference?: string, onStep?: (text: string) => void): Promise<Found | null> {
+  const step = (t: string) => onStep?.(t);
+  step("ค้นฐานข้อมูล...");
+  return (await fromDatabase(c).catch(() => null)) || (await fromWeb(c, reference, step).catch(() => null));
 }
 
 async function fromDatabase(c: CardToFind): Promise<Found | null> {
@@ -42,6 +44,14 @@ async function search(q: string): Promise<Hit[] | null> {
 
 /** Ask the AI which of these pictures is the same card as the shop's slab, as a clean full-card picture. */
 export async function judgePictures(name: string, hits: Hit[], reference?: string): Promise<Verdict[] | null> {
+  const first = await judgeOnce(name, hits, reference);
+  if (first) return first;
+  // Usually "AI busy" while several cards are checked at once: wait a moment and try once more.
+  await new Promise((r) => setTimeout(r, 1500));
+  return judgeOnce(name, hits, reference);
+}
+
+async function judgeOnce(name: string, hits: Hit[], reference?: string): Promise<Verdict[] | null> {
   const r = await fetch(`/api/card-db/pick-picture`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -67,13 +77,26 @@ async function fetchCard(h: Hit) {
 // Listings that show a sold-out picture instead of the card.
 const SOLD = /sold\s*out|売り切れ|品切れ|在庫なし|在庫切れ|完売/i;
 
-/** The search words to try, best first: each round costs one web search and one AI check. */
+/** The search words to try, best first: each round costs one web search (and AI checks only while new pictures turn up). */
 function queriesFor(c: CardToFind): string[] {
   const ja = c.searchJa.trim();
   const jaNoNum = ja.replace(/\b\d{1,3}\s*\/\s*[\w-]+|#?\b\d{3}\b/g, "").replace(/\s+/g, " ").trim();
-  const en = [c.searchEn, c.cardNumber, c.year, c.cardLang === "ja" ? "japanese" : "", "pokemon card"].filter(Boolean).join(" ");
-  const qs = [ja, ja && `${ja} ポケモンカード`, en, jaNoNum && c.year ? `${jaNoNum} ${c.year} ポケモンカード` : ""];
-  return [...new Set(qs.map((q) => q.replace(/\s+/g, " ").trim()).filter(Boolean))];
+  const num = c.cardNumber.trim();
+  const enName = c.searchEn.trim();
+  const en = [enName, num, c.year, c.cardLang === "ja" ? "japanese" : "", "pokemon card"].filter(Boolean).join(" ");
+  const qs = [
+    ja,
+    ja && `${ja} ポケモンカード`,
+    en,
+    // Fewer words find more: the name with only the card number, in each language.
+    jaNoNum && num ? `${jaNoNum} ${num}` : "",
+    enName && num ? `${enName} ${num}` : "",
+    jaNoNum && c.year ? `${jaNoNum} ${c.year} ポケモンカード` : "",
+    // Last tries: the name alone (the AI still checks it is the same printing).
+    jaNoNum && `${jaNoNum} ポケカ`,
+    enName && `${enName} pokemon card scan`,
+  ];
+  return [...new Set(qs.map((q) => q.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 7);
 }
 
 /** Pictures from the card database that might be this card (the AI decides), as extra candidates. */
@@ -83,43 +106,93 @@ async function databaseHits(c: CardToFind): Promise<Hit[]> {
   return found
     .filter((o) => o.full && o.thumb && !o.full.startsWith("/") && !o.thumb.startsWith("/"))
     .slice(0, 4)
-    .map((o) => ({ title: `${o.name} ${o.setName || o.setId} #${o.localId}`, source: o.source === "official" ? "pokemon-card.com" : "ฐานข้อมูลการ์ด", thumb: o.thumb!, image: o.full! }));
+    .map((o) => ({ title: `${o.name} ${o.setName || o.setId} #${o.localId}`, source: o.source === "official" ? "pokemon-card.com" : DB_SOURCE, thumb: o.thumb!, image: o.full!, score: 100 }));
 }
 
-async function fromWeb(c: CardToFind, reference?: string): Promise<Found | null> {
+const DB_SOURCE = "ฐานข้อมูลการ์ด";
+/** Card databases never put "SOLD OUT" on a picture; shop listings do. */
+const fromDb = (h: Hit) => h.source === DB_SOURCE || h.source === "pokemon-card.com";
+
+/**
+ * Look closely at the one picture that would be used: anything over the card (a "SOLD OUT" stamp…)?
+ * true = clean, false = covered, null = the AI could not answer.
+ */
+async function checkClean(name: string, data: string): Promise<boolean | null> {
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(`/api/card-db/check-clean`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, image: data }),
+    }).catch(() => null);
+    if (r?.ok) return !!((await r.json()) as { clean?: boolean }).clean;
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  return null;
+}
+
+async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: string) => void): Promise<Found | null> {
   const queries = queriesFor(c);
   if (!queries.length) return null;
   const tried = new Set<string>();
+  // Every picture found so far and not checked yet: a search returns up to 40, the AI looks at 10 a round.
   let pool: Hit[] = await databaseHits(c);
   let small: Found | null = null;
-  let aiWorks = true;
-  // Search, let the AI look, and keep going with other wordings until a clean picture of the same card turns up.
-  for (const q of queries) {
-    const res = await search(q);
-    if (res === null) break; // web search not set up
-    pool = [...pool, ...res.filter((h) => !h.small && h.fit !== "bg" && !SOLD.test(h.title))];
+  let aiFails = 0;
+  let round = 0;
+
+  /** Download, trim and make sure nothing covers the card. Returns the picture, or null to try the next one. */
+  const take = async (h: Hit, note: string): Promise<{ found: Found; full: boolean } | null> => {
+    const t = await fetchCard(h);
+    if (!t) return null;
+    const data = await shrinkImage(t.blob);
+    step("ตรวจว่ารูปไม่มี SOLD OUT...");
+    const clean = await checkClean(c.name, data);
+    // Without the AI's word, only trust card databases (shops are where SOLD OUT pictures come from).
+    if (clean === false || (clean === null && !fromDb(h))) return null;
+    return { found: { data, from: "web", note }, full: t.fit === "full" && !t.small };
+  };
+
+  const judgeRound = async (): Promise<Found | null> => {
     const batch = pool.filter((h) => !tried.has(h.image)).slice(0, 10);
-    pool = [];
-    if (!batch.length) continue;
+    if (!batch.length) return null;
     batch.forEach((h) => tried.add(h.image));
-    const verdicts = aiWorks ? await judgePictures(c.name, batch, reference) : null;
+    round++;
+    step(`AI ตรวจรูป รอบ ${round}...`);
+    const verdicts = aiFails < 2 ? await judgePictures(c.name, batch, reference) : null;
     if (!verdicts) {
-      // Without the AI, fall back to the size/shape rules on this batch.
-      aiWorks = false;
-      for (const h of batch.slice(0, 6)) {
-        const t = await fetchCard(h);
-        if (t && t.fit === "full" && !t.small) return { data: await shrinkImage(t.blob), from: "web", note: h.source };
+      aiFails++;
+      // Without the AI, only card-database pictures of the right shape are safe to use.
+      for (const h of batch.filter(fromDb).slice(0, 4)) {
+        const got = await take(h, h.source);
+        if (got?.full) return got.found;
       }
-      continue;
+      return null;
     }
+    aiFails = 0;
     for (const v of verdicts.filter((x) => x.sameCard && x.fullCard).slice(0, 4)) {
       const h = batch[v.candidate];
-      const t = h && (await fetchCard(h));
-      if (!t) continue;
-      const found: Found = { data: await shrinkImage(t.blob), from: "web", note: `AI ✓ ${h.source}` };
-      if (t.fit === "full" && !t.small) return found;
-      small ||= { ...found, note: `AI ✓ ${h.source} (รูปเล็ก)` };
+      const got = h && (await take(h, `AI ✓ ${h.source}`));
+      if (!got) continue;
+      if (got.full) return got.found;
+      small ||= { ...got.found, note: `${got.found.note} (รูปเล็ก)` };
     }
+    return null;
+  };
+
+  // Search, let the AI look, and keep going with other wordings until a clean picture of the same card turns up.
+  for (let qi = 0; qi < queries.length; qi++) {
+    step(`ค้นเว็บ ${qi + 1}/${queries.length}...`);
+    const res = await search(queries[qi]);
+    if (res === null) break; // web search not set up
+    const fresh = res.filter((h) => !h.small && !SOLD.test(h.title) && !tried.has(h.image) && !pool.some((p) => p.image === h.image));
+    pool = [...pool, ...fresh].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    const got = await judgeRound();
+    if (got) return got;
+  }
+  // The searches are done: let the AI look through the rest of what they found (up to 3 more rounds).
+  for (let extra = 0; extra < 3 && pool.some((h) => !tried.has(h.image)); extra++) {
+    const got = await judgeRound();
+    if (got) return got;
   }
   // Only a small picture of the right card: the shop's own photo is sharper, when there is one.
   return reference ? null : small;

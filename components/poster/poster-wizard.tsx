@@ -31,6 +31,7 @@ type Item = {
   year: number | null;
   cardLang: string;
   found?: Pic | null; // undefined = still looking, null = nothing found
+  stage?: string; // what the search is doing right now, shown under the picture
   crop?: Pic; // the card cut from the shop's own photo
   use: "found" | "crop" | "upload";
   upload?: Pic;
@@ -120,9 +121,10 @@ export function PosterWizard() {
     return () => window.removeEventListener("paste", paste);
   }, [step]);
 
+  const setStage = (key: number, stage: string) => setItems((x) => x.map((y) => (y.key === key && y.found === undefined ? { ...y, stage } : y)));
   const lookFor = (key: number, it: Item) => {
-    setItems((x) => x.map((y) => (y.key === key ? { ...y, found: undefined } : y)));
-    findPicture(it, it.crop?.data)
+    setItems((x) => x.map((y) => (y.key === key ? { ...y, found: undefined, stage: "เริ่มหา..." } : y)));
+    findPicture(it, it.crop?.data, (stage) => setStage(key, stage))
       .then((f) => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y))))
       .catch(() => setItems((x) => x.map((y) => (y.key === key ? { ...y, found: null } : y))));
   };
@@ -143,7 +145,8 @@ export function PosterWizard() {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
-        const f = await findPicture(it, it.crop?.data).catch(() => null);
+        setStage(it.key, "เริ่มหา...");
+        const f = await findPicture(it, it.crop?.data, (stage) => setStage(it.key, stage)).catch(() => null);
         setItems((x) => x.map((y) => (y.key === it.key ? { ...y, found: f, use: f ? "found" : y.crop ? "crop" : y.use } : y)));
       }
     };
@@ -528,18 +531,25 @@ export function PosterWizard() {
           return (
             <div key={it.key} className={`card flex flex-wrap items-center gap-3 p-2.5 ${it.last ? "border-gold/70 bg-gold/5" : ""}`}>
               <div className="flex flex-col items-center gap-1">
-                <div className={`grid h-24 w-[4.4rem] place-items-center overflow-hidden rounded-md border ${it.found === null && !pic ? "border-hit" : "border-line"} bg-panel2`}>
-                  {it.found === undefined && !pic ? (
-                    <div className="bb-skel h-full w-full" />
-                  ) : pic ? (
+                <div className={`relative grid h-24 w-[4.4rem] place-items-center overflow-hidden rounded-md border ${it.found === undefined ? "border-gold/60" : it.found === null && !pic ? "border-hit" : "border-line"} bg-panel2`}>
+                  {pic ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={pic.data} alt={it.name} className="h-full w-full object-cover" />
-                  ) : (
+                    <img src={pic.data} alt={it.name} className={`h-full w-full object-cover ${it.found === undefined ? "opacity-35 blur-[1px]" : ""}`} />
+                  ) : it.found !== undefined ? (
                     <span className="px-1 text-center text-[10px] text-hit">ไม่เจอรูป</span>
+                  ) : null}
+                  {it.found === undefined && (
+                    // Still looking: a moving skeleton over the card (over the slab photo too, when there is one).
+                    <div className="absolute inset-0 grid place-items-center">
+                      <div className={`absolute inset-0 ${pic ? "opacity-70" : ""}`}>
+                        <div className="bb-skel h-full w-full" />
+                      </div>
+                      <div className="bb-ball relative" style={{ width: 22, height: 22, boxShadow: "0 0 0 2px #111" }} />
+                    </div>
                   )}
                 </div>
                 <div className="text-center text-[10px] leading-tight text-muted">
-                  {it.found === undefined ? "กำลังหา..." : pic?.from === "db" ? "ฐานข้อมูล" : pic?.from === "web" ? `เว็บ · ${pic.note}` : pic?.from === "photo" ? <span className="text-hit">ไม่เจอรูป · ใช้รูปถ่าย</span> : pic?.from === "upload" ? "รูปที่อัปโหลด" : pic?.from === "picked" ? `เลือกเอง${pic.note ? ` · ${pic.note}` : ""}` : ""}
+                  {it.found === undefined ? <span className="text-gold">{it.stage || "รอคิว..."}</span> : pic?.from === "db" ? "ฐานข้อมูล" : pic?.from === "web" ? `เว็บ · ${pic.note}` : pic?.from === "photo" ? <span className="text-hit">ไม่เจอรูป · ใช้รูปถ่าย</span> : pic?.from === "upload" ? "รูปที่อัปโหลด" : pic?.from === "picked" ? `เลือกเอง${pic.note ? ` · ${pic.note}` : ""}` : ""}
                 </div>
               </div>
               <div className="min-w-[14rem] flex-1 space-y-1.5">

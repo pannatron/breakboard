@@ -1,0 +1,45 @@
+// Last check before a picture from the web goes on a poster: look at exactly the picture that
+// will be used (after trimming) and say whether anything covers the card, e.g. a shop's
+// "SOLD OUT" stamp. One picture per call, so the AI looks at it closely. Admin only (all of /api/card-db/ is).
+import { geminiJson, imagePart } from "@/lib/gemini";
+
+export const maxDuration = 60;
+
+const SCHEMA = {
+  type: "object",
+  properties: {
+    sold_out: { type: "boolean" },
+    covered: { type: "boolean" },
+    why: { type: "string" },
+  },
+  required: ["sold_out", "covered"],
+};
+
+export async function POST(req: Request) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const body: any = await req.json().catch(() => null);
+  const img = imagePart(body?.image);
+  if (!img) return Response.json({ error: "ไม่มีรูปให้ตรวจ" }, { status: 400 });
+  const name = String(body?.name || "").slice(0, 160);
+  try {
+    const { data } = await geminiJson(
+      [
+        img,
+        {
+          text: `This picture of a trading card${name ? ` ("${name}")` : ""} will be printed on a shop poster. Look over the WHOLE picture carefully, including the edges and over the artwork.
+- "sold_out": true if there is ANY sold-out mark anywhere: the words SOLD OUT, SOLDOUT, SOLD, 売り切れ, 売切, 品切れ, 在庫なし, 在庫切れ, 完売, 販売終了, in any font, colour, angle or size, as a stamp, banner, ribbon or text, even if it is small, semi-transparent or only partly visible.
+- "covered": true if anything else that is not part of the printed card covers it: a big watermark or shop logo across the card, a price tag or text box over the art, a "NO IMAGE" / 画像準備中 placeholder, or the whole card whited-out, greyed-out or faded.
+- "why": a few words.`,
+        },
+      ],
+      SCHEMA,
+      "check-clean",
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = data as any;
+    const clean = d?.sold_out === false && d?.covered === false;
+    return Response.json({ clean, soldOut: !!d?.sold_out, why: String(d?.why || "").slice(0, 120) });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 502 });
+  }
+}

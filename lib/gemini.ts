@@ -15,12 +15,14 @@ export async function geminiJson(parts: Part[], schema: object, tag: string): Pr
   for (const level of ["LOW", "DEFAULT"]) {
     try {
       const t0 = Date.now();
-      const res = await ai.models.generateContent({
-        model,
-        contents,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
-      });
+      const res = await busyRetry(() =>
+        ai.models.generateContent({
+          model,
+          contents,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          config: level === "DEFAULT" ? base : { ...base, thinkingConfig: { thinkingLevel: level as any } },
+        }),
+      );
       console.log(`[breakboard] ${tag} ${model} thinking=${level} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
       try {
         return { model, data: parseJsonLoose(res.text || "") };
@@ -34,6 +36,21 @@ export async function geminiJson(parts: Part[], schema: object, tag: string): Pr
     }
   }
   throw new Error("AI ทำงานไม่สำเร็จ");
+}
+
+/**
+ * Gemini says "too many requests" or "busy" when several cards are checked at once: wait and try again
+ * (twice) instead of failing the card.
+ */
+async function busyRetry<T>(run: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (i >= 2 || !/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|overloaded|rate/i.test(String(e))) throw e;
+      await new Promise((r) => setTimeout(r, i ? 5000 : 2000));
+    }
+  }
 }
 
 /** "data:image/jpeg;base64,..." → an inline image part, or null when it isn't a picture. */
