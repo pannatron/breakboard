@@ -82,7 +82,7 @@ Return every candidate number you were shown, best first.`,
   });
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await geminiJson(parts, SCHEMA, "pick-picture");
+    const { data } = await geminiJson(parts, SCHEMA, "pick-picture", "lite");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ranking = (Array.isArray((data as any)?.ranking) ? (data as any).ranking : [])
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

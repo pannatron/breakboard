@@ -1,21 +1,72 @@
-// One call to Gemini that must answer in JSON matching a schema. Uses regular Flash
-// (better than Flash-Lite at finding things in photos) unless GEMINI_LOCATE_MODEL names another.
+// Calls to Gemini that must answer in JSON matching a schema.
+// Two models: regular Flash (better at finding things in photos) and Flash-Lite (far bigger free quota:
+// 500 a day against 20). Each call says which it prefers; when that model's quota is used up, the call
+// moves to the other one, and the used-up model is skipped for a while.
+// GEMINI_LOCATE_MODEL / GEMINI_LITE_MODEL name the models outright when set.
 import { parseJsonLoose, pickGeminiModel } from "./extract";
 
 export type Part = { inlineData: { mimeType: string; data: string } } | { text: string };
+export type Prefer = "full" | "lite";
 
-export async function geminiJson(parts: Part[], schema: object, tag: string): Promise<{ model: string; data: unknown }> {
+const quotaHit = (e: unknown) => /429|RESOURCE_EXHAUSTED|quota/i.test(String((e as Error)?.message || e));
+// Model → when it ran out. A day quota lasts until the reset, a minute one a minute: 15 minutes is a fair middle.
+const g = globalThis as unknown as { __bbGeminiOut?: Map<string, number> };
+const outOfQuota = () => (g.__bbGeminiOut ||= new Map());
+const SKIP_MS = 15 * 60 * 1000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function modelsFor(ai: any, prefer: Prefer): Promise<string[]> {
+  const full = process.env.GEMINI_LOCATE_MODEL || (await pickGeminiModel(ai, false).catch(() => ""));
+  const lite = process.env.GEMINI_LITE_MODEL || (await pickGeminiModel(ai, true).catch(() => ""));
+  const order = [...new Set((prefer === "lite" ? [lite, full] : [full, lite]).filter(Boolean))];
+  const fresh = order.filter((m) => Date.now() - (outOfQuota().get(m) || 0) > SKIP_MS);
+  return fresh.length ? fresh : order; // all used up lately: try anyway (the quota may have reset)
+}
+
+/** Run `call` on the preferred model, and on the other one when the first is out of quota. */
+async function withFallback<T>(prefer: Prefer, call: (ai: unknown, model: string) => Promise<T>): Promise<T> {
   if (!process.env.GEMINI_API_KEY) throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์");
   const { GoogleGenAI } = await import("@google/genai");
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = process.env.GEMINI_LOCATE_MODEL || (await pickGeminiModel(ai, false));
+  const models = await modelsFor(ai, prefer);
+  if (!models.length) throw new Error("ไม่พบรุ่น Gemini Flash ที่ key นี้ใช้ได้");
+  let last: unknown = null;
+  for (const m of models) {
+    try {
+      return await call(ai, m);
+    } catch (e) {
+      last = e;
+      const raw = (e as { raw?: unknown }).raw ?? e;
+      if (!quotaHit(raw)) throw e;
+      outOfQuota().set(m, Date.now());
+      console.log(`[breakboard] ${m} out of quota, trying the other model`);
+    }
+  }
+  throw last;
+}
+
+/** An error the shop can read, keeping Gemini's own error for the fallback to look at. */
+function failed(e: unknown) {
+  const err = new Error(whyFailed(e)) as Error & { raw?: unknown };
+  err.raw = e;
+  return err;
+}
+
+export async function geminiJson(parts: Part[], schema: object, tag: string, prefer: Prefer = "full"): Promise<{ model: string; data: unknown }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return withFallback(prefer, (ai: any, model) => jsonOn(ai, model, parts, schema, tag));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function jsonOn(ai: any, model: string, parts: Part[], schema: object, tag: string): Promise<{ model: string; data: unknown }> {
   const contents = [{ role: "user", parts }];
   const base = { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0 };
   // Boxes come out best with little thinking; older models don't take the setting.
   for (const level of ["LOW", "DEFAULT"]) {
     try {
       const t0 = Date.now();
-      const res = await busyRetry(() =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res: any = await busyRetry(() =>
         ai.models.generateContent({
           model,
           contents,
@@ -32,7 +83,7 @@ export async function geminiJson(parts: Part[], schema: object, tag: string): Pr
     } catch (e) {
       console.log(`[breakboard] ${tag} ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
       if (String(e).includes("AI ตอบกลับ")) throw e;
-      if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error(whyFailed(e));
+      if (level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw failed(e);
     }
   }
   throw new Error("AI ทำงานไม่สำเร็จ");
@@ -61,8 +112,10 @@ async function busyRetry<T>(run: () => Promise<T>): Promise<T> {
     try {
       return await run();
     } catch (e) {
-      if (i >= 2 || !/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|overloaded|rate/i.test(String(e))) throw e;
-      await new Promise((r) => setTimeout(r, i ? 5000 : 2000));
+      const s = String(e);
+      // A used-up day quota won't come back in seconds: let the caller switch models at once.
+      if (i >= 2 || /per.?day|PerDay/i.test(s) || !/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|overloaded|rate/i.test(s)) throw e;
+      await new Promise((r) => setTimeout(r, i ? 8000 : 3000));
     }
   }
 }
@@ -85,18 +138,27 @@ export function docPart(dataUrl: unknown): Part | null {
  * Like geminiJson, but hands back the text as it is written, so the page can show
  * each card the moment the AI has finished it.
  */
-export async function geminiStream(parts: Part[], schema: object, tag: string, onText: (all: string) => void): Promise<{ model: string; text: string }> {
-  if (!process.env.GEMINI_API_KEY) throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์");
-  const { GoogleGenAI } = await import("@google/genai");
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = process.env.GEMINI_LOCATE_MODEL || (await pickGeminiModel(ai, false));
+export async function geminiStream(
+  parts: Part[],
+  schema: object,
+  tag: string,
+  onText: (all: string) => void,
+  prefer: Prefer = "full",
+): Promise<{ model: string; text: string }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return withFallback(prefer, (ai: any, model) => streamOn(ai, model, parts, schema, tag, onText));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function streamOn(ai: any, model: string, parts: Part[], schema: object, tag: string, onText: (all: string) => void): Promise<{ model: string; text: string }> {
   const contents = [{ role: "user", parts }];
   const base = { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0 };
   for (const level of ["LOW", "DEFAULT"]) {
     let text = "";
     try {
       const t0 = Date.now();
-      const stream = await busyRetry(() =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const stream: any = await busyRetry(() =>
         ai.models.generateContentStream({
           model,
           contents,
@@ -113,7 +175,8 @@ export async function geminiStream(parts: Part[], schema: object, tag: string, o
     } catch (e) {
       console.log(`[breakboard] ${tag} ${model} thinking=${level} failed: ${String(e).slice(0, 160)}`);
       // Only retry when nothing came back yet (the setting wasn't accepted).
-      if (text || level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw new Error(whyFailed(e));
+      // Out of quota before anything came: the other model can take over (withFallback).
+      if (text || level === "DEFAULT" || !/thinking|INVALID_ARGUMENT|400/i.test(String(e))) throw failed(e);
     }
   }
   throw new Error("AI ทำงานไม่สำเร็จ");

@@ -90,9 +90,14 @@ const fullFlashCache: { name: string | null } = { name: null };
 /** Newest stable Flash model that supports generateContent for this API key.
  * preferLite=false asks for regular Flash (better at finding where things are in a photo). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/** Flash-Lite asked for by name (picture checks: the bigger free quota). */
+const liteFlashCache: { name: string | null } = { name: null };
+
 export async function pickGeminiModel(ai: any, preferLiteArg?: boolean): Promise<string> {
   if (preferLiteArg === false) {
     if (fullFlashCache.name) return fullFlashCache.name;
+  } else if (preferLiteArg === true) {
+    if (liteFlashCache.name) return liteFlashCache.name;
   } else if (geminiModelCache) return geminiModelCache;
   const names: string[] = [];
   const pager = await ai.models.list();
@@ -109,6 +114,7 @@ export async function pickGeminiModel(ai: any, preferLiteArg?: boolean): Promise
   const pool = (stable.length ? stable : flash).sort((a, b) => lite(a) - lite(b) || ver(b) - ver(a));
   if (!pool.length) throw new Error("ไม่พบรุ่น Gemini Flash ที่ key นี้ใช้ได้ ลองตั้ง GEMINI_MODEL ในไฟล์ .env เอง");
   if (preferLiteArg === false) return (fullFlashCache.name = pool[0]);
+  if (preferLiteArg === true) return (liteFlashCache.name = pool[0]);
   geminiModelCache = pool[0];
   console.log("[breakboard] Gemini model:", geminiModelCache);
   return geminiModelCache;

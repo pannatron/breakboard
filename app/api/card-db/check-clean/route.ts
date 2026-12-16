@@ -34,6 +34,7 @@ export async function POST(req: Request) {
       ],
       SCHEMA,
       "check-clean",
+      "lite",
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = data as any;
