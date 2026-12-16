@@ -356,6 +356,7 @@ export const EN: Record<string, string> = {
   "ใบเพิ่มของเลขเดียวกัน": "Extra card, same number",
   "🔢 ใส่เลขเรียง 1, 2, 3…": "🔢 Number 1, 2, 3…",
   "รางวัลที่": "Prize #",
+  "ตรวจรูป: ใบเดียวกัน เต็มใบ ไม่มี SOLD OUT...": "Checking: same card, whole, no SOLD OUT...",
   "ค้นฐานข้อมูล...": "Searching the card database...",
   "ตรวจว่ารูปไม่มี SOLD OUT...": "Checking for SOLD OUT marks...",
   "เริ่มหา...": "Starting...",

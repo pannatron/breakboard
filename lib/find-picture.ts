@@ -28,7 +28,12 @@ async function fromDatabase(c: CardToFind): Promise<Found | null> {
   for (const q of [searchTextFor(c.name), c.searchEn].filter(Boolean)) {
     const found = await searchCards(q, lang, 12, { year: c.year });
     const hit = found.find((o) => o.full && o.source !== "official" && o.lang === lang && sameCardNumber(o, num) && (!c.year || yearGap(o, c.year) === 0));
-    if (hit) return { data: await cardImageData(hit), from: "db", note: `${hit.setName || hit.setId} #${hit.localId}` };
+    if (hit) {
+      const data = await cardImageData(hit);
+      // Same number and years can still be another print (a reprint, another promo): one AI look.
+      if ((await checkClean(describe(c), data)) === false) continue;
+      return { data, from: "db", note: `${hit.setName || hit.setId} #${hit.localId}` };
+    }
   }
   return null;
 }
@@ -105,8 +110,11 @@ function queriesFor(c: CardToFind): string[] {
 async function databaseHits(c: CardToFind): Promise<Hit[]> {
   const lang = dbLang(c.cardLang);
   const found = await searchCards(searchTextFor(c.name), lang, 8, { year: c.year }).catch(() => []);
+  const num = numberOf(c.name) || c.cardNumber.replace(/\/.*$/, "").replace(/^\D*0*/, "") || null;
   return found
     .filter((o) => o.full && o.thumb && !o.full.startsWith("/") && !o.thumb.startsWith("/"))
+    // Only prints that could be this card: same number when it is known, from about the same years.
+    .filter((o) => (!num || sameCardNumber(o, num)) && (!c.year || yearGap(o, c.year) <= 1))
     .slice(0, 4)
     .map((o) => ({ title: `${o.name} ${o.setName || o.setId} #${o.localId}`, source: o.source === "official" ? "pokemon-card.com" : DB_SOURCE, thumb: o.thumb!, image: o.full!, score: 100 }));
 }
@@ -210,9 +218,11 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     const t = await fetchCard(h);
     if (!t) return null;
     const data = await shrinkImage(t.blob);
-    // Card databases and wikis never stamp SOLD OUT: only shop pictures need the extra AI look.
-    if (!fromDb(h)) step("ตรวจรูป: เต็มใบ ตั้งตรง ไม่มี SOLD OUT...");
-    const clean = fromDb(h) ? true : await checkClean(c.name, data);
+    // One close look at the picture that would be used, at full resolution: the same card (number,
+    // set, era, language), whole and upright, nothing over it. Database pictures too: a database
+    // can hold a card with the same number from another set.
+    step("ตรวจรูป: ใบเดียวกัน เต็มใบ ไม่มี SOLD OUT...");
+    const clean = await checkClean(describe(c), data);
     // Without the AI's word, only trust card databases (shops are where SOLD OUT pictures come from).
     if (clean === false || (clean === null && !fromDb(h))) return null;
     return { found: { data, from: "web", note }, full: t.fit === "full" && !t.small, h: t.h };
