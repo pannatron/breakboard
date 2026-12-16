@@ -200,7 +200,7 @@ const describe = (c: CardToFind) =>
     c.setEn && `set/product: ${c.setEn} (may be a guess)`,
     sureNumber(c.cardNumber) && `card number starts with: ${sureNumber(c.cardNumber)} (the set total after "/" is not known)`,
     c.year && `year: ${c.year}`,
-    c.cardLang && `language: ${c.cardLang}`,
+    c.cardLang && `language (read from the label, may be wrong): ${c.cardLang}`,
   ]
     .filter(Boolean)
     .join(" · ");
