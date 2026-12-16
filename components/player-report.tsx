@@ -119,7 +119,7 @@ export function PlayerReport({ data, periodLabel, slips }: { data: Summary; peri
             .filter((x) => x.kind === "draw")
             .map((x) => (
               <span key={x.id} className={`num rounded-md border px-2 py-0.5 text-sm ${x.prize_id ? "border-hit/60 bg-hit/15 text-hit" : x.number == null ? "border-gold/50 text-gold" : "border-line"}`} title={slotLabel(x.slot_no, x.slots_per_row || 10)}>
-                {x.number ?? "รอคีย์เลข"}
+                {x.number ?? (x.slot_no != null ? "ไม่ได้ใส่เลข" : "รอคีย์เลข")}
                 {x.prize_name ? ` · ${x.prize_name}` : ""}
               </span>
             ))}
@@ -171,7 +171,7 @@ export function PlayerReport({ data, periodLabel, slips }: { data: Summary; peri
                     .filter((x) => x.turn_id === turn.id)
                     .map((x) => (
                       <div key={x.id} className={x.prize_id ? "text-hit" : "text-muted"}>
-                        {x.kind === "last_one" ? "LAST ONE" : x.number == null ? (x.slot_no != null ? `${slotLabel(x.slot_no, x.slots_per_row || 10)} · ยังไม่ใส่เลข` : "ซื้อแล้ว · รอคีย์เลข") : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
+                        {x.kind === "last_one" ? "LAST ONE" : x.number == null ? (x.slot_no != null ? `${slotLabel(x.slot_no, x.slots_per_row || 10)} · ไม่โดน (ไม่ได้ใส่เลข)` : "ซื้อแล้ว · รอคีย์เลข") : `${slotLabel(x.slot_no, x.slots_per_row || 10)} → เลข ${x.number}`}
                         {x.prize_name ? ` · ${x.prize_name}` : ""}{x.number != null || x.kind === "last_one" ? ` · ${resolutionLabel(!!x.prize_id, x.resolution)}` : ""}
                         {x.payout ? ` (+${fmt(x.payout)})` : ""}
                       </div>

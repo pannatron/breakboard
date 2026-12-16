@@ -66,14 +66,14 @@ export function EntryGrid({
 
   const recent = [...live].filter((d) => d.kind === "draw").sort((a, b) => {
     // Bought-but-not-keyed rows stay on top until their numbers are in.
-    const pa = a.number == null ? 1 : 0, pb = b.number == null ? 1 : 0;
+    const pa = a.number == null && a.slot_no == null ? 1 : 0, pb = b.number == null && b.slot_no == null ? 1 : 0;
     return pb - pa || b.id - a.id;
   });
-  const pending = useMemo(() => live.filter((d) => d.kind === "draw" && d.number == null).sort((a, b) => a.id - b.id), [live]);
+  // Bought without an envelope yet ("ซื้อไว้ก่อน"). An envelope saved without a number counts as a miss.
+  const pending = useMemo(() => live.filter((d) => d.kind === "draw" && d.number == null && d.slot_no == null).sort((a, b) => a.id - b.id), [live]);
   const pendingByName = useMemo(() => {
     const m = new Map<string, Draw[]>();
     for (const d of pending) {
-      if (d.slot_no != null) continue;
       const n = nameByTurn.get(d.turn_id) || "";
       m.set(n, [...(m.get(n) || []), d]);
     }
@@ -560,7 +560,7 @@ export function EntryGrid({
               lineHint
             ) : (
               <span className="text-muted">
-                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ไม่รู้เลขเว้นว่างได้ ใส่ทีหลังในตารางด้านล่าง · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
+                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ช่องเลขเว้นว่างได้ = ไม่โดน ถ้าโดนรางวัลใส่เลขไว้ หรือใส่ทีหลังในตารางด้านล่าง · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
               </span>
             )}
           </div>
@@ -643,7 +643,7 @@ export function EntryGrid({
           </thead>
           <tbody>
             {recent.map((d) => {
-              if (d.number == null) {
+              if (d.number == null && d.slot_no == null) {
                 const f = fill[d.id] || { row: "", env: "", number: "" };
                 const set = (k: "row" | "env" | "number", v: string) => setFill((x) => ({ ...x, [d.id]: { ...f, [k]: v.replace(/\D/g, "") } }));
                 const box = (k: "row" | "env" | "number", ph: string, w: string) => (
@@ -660,8 +660,8 @@ export function EntryGrid({
                   <tr key={d.id} className="border-t border-line/60 bg-gold/5">
                     <td className="px-2 py-1.5" colSpan={1}>
                       <div className="flex items-center gap-1">
-                        {maxRowCount > 1 && box("row", d.slot_no != null ? String(fromSlot(d.slot_no, per).row) : "แถว", "w-12")}
-                        {box("env", d.slot_no != null ? String(fromSlot(d.slot_no, per).env) : "ซอง", "w-12")}
+                        {maxRowCount > 1 && box("row", "แถว", "w-12")}
+                        {box("env", "ซอง", "w-12")}
                       </div>
                     </td>
                     <td className="px-2 py-1.5">{nameByTurn.get(d.turn_id)}</td>
@@ -671,7 +671,7 @@ export function EntryGrid({
                         <button className="btn-gold px-2 py-1 text-xs" onClick={() => fillRow(d)}>
                           บันทึกเลข
                         </button>
-                        <span className={errors[-d.id] ? "text-hit" : "font-semibold text-gold"}>{errors[-d.id] || (d.slot_no != null ? `${fromSlotText(d.slot_no, per)} · ยังไม่ใส่เลข` : "ซื้อแล้ว · รอคีย์เลข")}</span>
+                        <span className={errors[-d.id] ? "text-hit" : "font-semibold text-gold"}>{errors[-d.id] || "ซื้อแล้ว · รอคีย์ซอง"}</span>
                       </div>
                     </td>
                     <td className="px-1">
@@ -690,14 +690,29 @@ export function EntryGrid({
                     แถว {row} ซอง {env}
                   </td>
                   <td className="px-2 py-1.5">{nameByTurn.get(d.turn_id)}</td>
-                  <td className={`num px-2 py-1.5 font-semibold ${prize ? "text-hit" : ""}`}>{d.number}</td>
+                  <td className={`num px-2 py-1.5 font-semibold ${prize ? "text-hit" : ""}`}>
+                    {d.number != null ? (
+                      d.number
+                    ) : (
+                      <input
+                        inputMode="numeric"
+                        className="num w-14 rounded-md border border-line bg-panel2 px-1.5 py-1 text-center text-sm font-normal"
+                        placeholder="โดน?"
+                        title="ถ้าซองนี้โดนรางวัล ใส่เลขแล้วกด Enter"
+                        value={fill[d.id]?.number || ""}
+                        onChange={(e) => setFill((x) => ({ ...x, [d.id]: { row: "", env: "", number: e.target.value.replace(/\D/g, "") } }))}
+                        onKeyDown={(e) => e.key === "Enter" && fillRow(d)}
+                      />
+                    )}
+                    {errors[-d.id] && <div className="text-xs font-normal text-hit">{errors[-d.id]}</div>}
+                  </td>
                   <td className="px-2 py-1.5 text-xs">
                     {prize ? (
                       <span>
                         <b className="text-hit">โดน!</b> {prize.name} <span className="num text-gold">{fmt(prize.value)}</span>
                       </span>
                     ) : (
-                      <span className="text-muted">ไม่โดน</span>
+                      <span className="text-muted">ไม่โดน{d.number == null ? " (ไม่ได้ใส่เลข)" : ""}</span>
                     )}
                   </td>
                   <td className="px-2 py-1">

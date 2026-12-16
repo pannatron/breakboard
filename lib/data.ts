@@ -435,8 +435,14 @@ export async function createTurn(input: TurnInput) {
   try {
     // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
     const rows: unknown[][] = input.draws.map((d) => {
-      if (d.slotNo == null || d.number == null)
-        return [board.id, turnId, player.id, d.slotNo ?? null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
+      if (d.slotNo == null)
+        return [board.id, turnId, player.id, null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0];
+      if (d.number == null) {
+        // Envelope opened, number not recorded: counts as a miss (Buyback/keep). Key the number later if it won.
+        const res: Resolution = d.resolution === "buyback" ? "buyback" : "keep";
+        const eco = drawEconomics(board, null, res, null);
+        return [board.id, turnId, player.id, d.slotNo, null, null, res, null, eco.payout, eco.goods];
+      }
       const prize = prizes.find((p) => !p.is_last_one && p.number === d.number) || null;
       const resolution: Resolution = prize
         ? d.resolution === "sellback"
@@ -730,7 +736,7 @@ export async function updateDrawResolution(drawId: number, resolution: Resolutio
   const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
   await audit(
     "draw.update",
-    `${player?.name}: เปลี่ยน${prize ? `รางวัล "${prize.name}"` : ` เลข ${d.number}`} เป็น ${res}${pctUsed ? ` ${pctUsed}%` : ""} (จ่าย ${eco.payout.toLocaleString()} บาท)`,
+    `${player?.name}: เปลี่ยน${prize ? `รางวัล "${prize.name}"` : d.number != null ? ` เลข ${d.number}` : ` ${slotLabel(d.slot_no, perRow(board!))}`} เป็น ${res}${pctUsed ? ` ${pctUsed}%` : ""} (จ่าย ${eco.payout.toLocaleString()} บาท)`,
     { boardId: d.board_id, playerId: d.player_id, detail: { drawId, before: d.resolution, after: res, pctUsed } }
   );
 }
@@ -762,8 +768,10 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
     if (number != null && live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
   }
   if (number == null) {
-    // Envelope only: the number stays open.
-    await q(`UPDATE draws SET slot_no=$1 WHERE id=$2`, [slotNo, drawId]);
+    // Envelope only, no number: counts as a miss (Buyback/keep).
+    const res: Resolution = (input.resolution ?? d.resolution) === "buyback" ? "buyback" : "keep";
+    const eco = drawEconomics(board, null, res, null);
+    await q(`UPDATE draws SET slot_no=$1, resolution=$2, sellback_pct=NULL, payout=$3, goods_value=$4 WHERE id=$5`, [slotNo, res, eco.payout, eco.goods, drawId]);
     const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
     await audit("draw.fill", `${player?.name}: คีย์ ${slotLabel(slotNo, per)} (ยังไม่ใส่เลข) ที่ "${board.name}"`, {
       boardId: board.id,

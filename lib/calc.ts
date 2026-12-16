@@ -170,7 +170,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const soldSp = spDraws.length;
   const remainingSp = Math.max(0, board.total_sp - soldSp);
   // Bought but number not keyed yet: still unknown, so they share the remaining prizes with unsold SP.
-  const pendingSp = spDraws.filter((d) => d.number == null).length;
+  const pendingSp = spDraws.filter((d) => d.number == null && d.slot_no == null).length;
   const unrevealed = remainingSp + pendingSp;
   const revenue = liveTurns.reduce((s, t) => s + t.charged_amount, 0);
   const listRevenue = liveTurns.reduce((s, t) => s + t.list_amount, 0);
