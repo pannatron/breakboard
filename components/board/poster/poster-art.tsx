@@ -239,25 +239,6 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
               {item.number ?? "-"}
             </div>
           )}
-          {n > 1 && !last && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                padding: `0 ${8 * k}px`,
-                borderRadius: 999,
-                background: "linear-gradient(180deg,#fff6b0,#ffcb05)",
-                border: `${2 * k}px solid #1a1a1a`,
-                fontFamily: M,
-                fontWeight: 900,
-                fontSize: 15 * k,
-                color: "#b5141f",
-                whiteSpace: "nowrap",
-              }}
-            >
-              ได้ {n} ใบ
-            </div>
-          )}
         </div>
         <div style={{ display: "flex", gap: innerGap }}>
           {cards.map((c) => (
