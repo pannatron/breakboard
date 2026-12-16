@@ -352,6 +352,7 @@ export const EN: Record<string, string> = {
   "👁 ดูรหัสที่พิมพ์": "👁 Show passwords",
   "🙈 ซ่อนรหัส": "🙈 Hide passwords",
   "— กดตั้งรหัสใหม่": "— reset to see",
+  "ตรวจรูป: เต็มใบ ตั้งตรง ไม่มี SOLD OUT...": "Checking: whole card, upright, no SOLD OUT...",
   "ค้นฐานข้อมูล...": "Searching the card database...",
   "ตรวจว่ารูปไม่มี SOLD OUT...": "Checking for SOLD OUT marks...",
   "เริ่มหา...": "Starting...",

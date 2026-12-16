@@ -22,7 +22,7 @@ export async function findPicture(c: CardToFind, reference?: string, onStep?: (t
 }
 
 async function fromDatabase(c: CardToFind): Promise<Found | null> {
-  const lang: CardLang = c.cardLang === "en" ? "en" : "ja";
+  const lang = dbLang(c.cardLang);
   const num = numberOf(c.name) || c.cardNumber.replace(/\/.*$/, "").replace(/^\D*0*/, "") || null;
   if (!num) return null; // without a number we can't be sure it's the same printing
   for (const q of [searchTextFor(c.name), c.searchEn].filter(Boolean)) {
@@ -103,12 +103,22 @@ function queriesFor(c: CardToFind): string[] {
 
 /** Pictures from the card database that might be this card (the AI decides), as extra candidates. */
 async function databaseHits(c: CardToFind): Promise<Hit[]> {
-  const lang: CardLang = c.cardLang === "en" ? "en" : "ja";
+  const lang = dbLang(c.cardLang);
   const found = await searchCards(searchTextFor(c.name), lang, 8, { year: c.year }).catch(() => []);
   return found
     .filter((o) => o.full && o.thumb && !o.full.startsWith("/") && !o.thumb.startsWith("/"))
     .slice(0, 4)
     .map((o) => ({ title: `${o.name} ${o.setName || o.setId} #${o.localId}`, source: o.source === "official" ? "pokemon-card.com" : DB_SOURCE, thumb: o.thumb!, image: o.full!, score: 100 }));
+}
+
+/** The card database language for the card's printed language ("zh" alone means Simplified Chinese). */
+function dbLang(l: string): CardLang {
+  const v = (l || "").toLowerCase();
+  if (v === "en") return "en";
+  if (v === "th") return "th";
+  if (v === "zh-tw") return "zh-tw";
+  if (v.startsWith("zh")) return "zh-cn";
+  return "ja";
 }
 
 const DB_SOURCE = "ฐานข้อมูลการ์ด";
@@ -124,7 +134,7 @@ const unproxy = (u: string) => (u.startsWith("/api/card-db/image?u=") ? decodeUR
  */
 async function bulbapediaHits(c: CardToFind): Promise<Hit[]> {
   const name = c.searchEn.trim();
-  if (!name) return [];
+  if (!name || /^(zh|ko|th)/i.test(c.cardLang || "")) return []; // Bulbapedia has English and Japanese prints
   const q = new URLSearchParams({ name, set: c.setEn || "", num: c.cardNumber || "", year: c.year ? String(c.year) : "" });
   const r = await fetch(`/api/card-db/bulbapedia?${q}`).catch(() => null);
   if (!r?.ok) return [];
@@ -136,7 +146,7 @@ async function bulbapediaHits(c: CardToFind): Promise<Hit[]> {
  * promos. It lists no card numbers, so the Pokémon's Japanese name is searched and the AI picks the print.
  */
 async function officialHits(c: CardToFind): Promise<Hit[]> {
-  if (c.cardLang && c.cardLang !== "ja") return [];
+  if (c.cardLang && c.cardLang !== "ja") return []; // the official site is Japanese cards only
   if (c.year && c.year < 2006) return []; // older cards aren't on the site
   const kana = (c.searchJa.match(/[\u30A0-\u30FF]{2,}/) || [])[0];
   if (!kana) return [];
@@ -201,7 +211,7 @@ async function fromWeb(c: CardToFind, reference: string | undefined, step: (t: s
     if (!t) return null;
     const data = await shrinkImage(t.blob);
     // Card databases and wikis never stamp SOLD OUT: only shop pictures need the extra AI look.
-    if (!fromDb(h)) step("ตรวจว่ารูปไม่มี SOLD OUT...");
+    if (!fromDb(h)) step("ตรวจรูป: เต็มใบ ตั้งตรง ไม่มี SOLD OUT...");
     const clean = fromDb(h) ? true : await checkClean(c.name, data);
     // Without the AI's word, only trust card databases (shops are where SOLD OUT pictures come from).
     if (clean === false || (clean === null && !fromDb(h))) return null;

@@ -1,6 +1,7 @@
 // Last check before a picture from the web goes on a poster: look at exactly the picture that
-// will be used (after trimming) and say whether anything covers the card, e.g. a shop's
-// "SOLD OUT" stamp. One picture per call, so the AI looks at it closely. Admin only (all of /api/card-db/ is).
+// will be used (after trimming) and say whether anything covers the card (e.g. a shop's
+// "SOLD OUT" stamp) and whether it is a clean upright picture of the whole card (not a photo of
+// it on a table). One picture per call, so the AI looks at it closely. Admin only (all of /api/card-db/ is).
 import { geminiJson, imagePart } from "@/lib/gemini";
 
 export const maxDuration = 60;
@@ -10,9 +11,10 @@ const SCHEMA = {
   properties: {
     sold_out: { type: "boolean" },
     covered: { type: "boolean" },
+    framed: { type: "boolean" },
     why: { type: "string" },
   },
-  required: ["sold_out", "covered"],
+  required: ["sold_out", "covered", "framed"],
 };
 
 export async function POST(req: Request) {
@@ -29,7 +31,8 @@ export async function POST(req: Request) {
           text: `This picture of a trading card${name ? ` ("${name}")` : ""} will be printed on a shop poster. Look over the WHOLE picture carefully, including the edges and over the artwork.
 - "sold_out": true if there is ANY sold-out mark anywhere: the words SOLD OUT, SOLDOUT, SOLD, 売り切れ, 売切, 品切れ, 在庫なし, 在庫切れ, 完売, 販売終了, in any font, colour, angle or size, as a stamp, banner, ribbon or text, even if it is small, semi-transparent or only partly visible.
 - "covered": true if anything else that is not part of the printed card covers it: a big watermark or shop logo across the card, a price tag or text box over the art, a "NO IMAGE" / 画像準備中 placeholder, or the whole card whited-out, greyed-out or faded.
-- "why": a few words.`,
+- "framed": true only if the picture shows just this one card, upright (portrait), straight-on, filling the picture edge to edge (a thin plain margin is fine). False if the card is tilted, turned sideways or upside down, photographed at an angle, lying on a table, cloth, wood or mat, held in a hand, inside a slab or sleeve with a label, next to other cards, or with any room, table or other background around it.
+- "why": a few words.`
         },
       ],
       SCHEMA,
@@ -38,8 +41,9 @@ export async function POST(req: Request) {
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = data as any;
-    const clean = d?.sold_out === false && d?.covered === false;
-    return Response.json({ clean, soldOut: !!d?.sold_out, why: String(d?.why || "").slice(0, 120) });
+    const framed = d?.framed !== false;
+    const clean = d?.sold_out === false && d?.covered === false && framed;
+    return Response.json({ clean, soldOut: !!d?.sold_out, framed, why: String(d?.why || "").slice(0, 120) });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });
   }
