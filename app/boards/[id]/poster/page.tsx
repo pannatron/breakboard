@@ -10,6 +10,7 @@ import "@fontsource/montserrat/latin-800-italic.css";
 import "@fontsource/montserrat/latin-900-italic.css";
 import "@fontsource/fredoka/latin-600.css";
 import "@fontsource/fredoka/latin-700.css";
+import "@/components/board/poster/pirate-fonts.css";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import { fmt, spreadNumbers } from "@/lib/calc";
@@ -20,7 +21,8 @@ import { PrizePhoto } from "@/components/board/photo-picker";
 import { AddPrizeFromDb, AutoPhotos } from "@/components/board/card-db-dialogs";
 import { CropFromPhoto } from "@/components/board/crop-from-photo";
 import { PosterArt, type PosterData, type PosterItem } from "@/components/board/poster/poster-art";
-import { DEFAULT_SETTINGS, SIZES, THEMES, themeById, type PosterSettings, type SizeId } from "@/components/board/poster/themes";
+import { ThemePicker } from "@/components/board/poster/theme-picker";
+import { DEFAULT_SETTINGS, SIZES, posterLayout, themeById, stickerPair, type PosterSettings, type SizeId } from "@/components/board/poster/themes";
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
@@ -29,6 +31,7 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
   const [data, setData] = useState<BoardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [s, setS] = useState<PosterSettings>(DEFAULT_SETTINGS);
+  const palette = themeById(s.theme);
   const [size, setSize] = useState<SizeId>("post");
   const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
   const [busy, setBusy] = useState("");
@@ -148,17 +151,17 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
   const maxH = typeof window !== "undefined" ? window.innerHeight * 0.78 : 900;
   const scale = Math.min(boxW / dim.w, maxH / dim.h);
 
-  const fontCss = useRef<string | null>(null);
+
   const capture = async (sz: SizeId) => {
     const node = artRef.current!;
     await document.fonts.ready;
     await Promise.all([...node.querySelectorAll("img")].map((im) => im.decode().catch(() => {})));
     await nextFrame();
-    if (fontCss.current == null) fontCss.current = await getFontEmbedCSS(node).catch(() => "");
+    const fontEmbedCSS = await getFontEmbedCSS(node);
     const d = SIZES.find((x) => x.id === sz)!;
     // Big prints can exceed what phones allow for one image: fall back to 2x there.
     const ratio = d.w * d.h * d.ratio * d.ratio > 16_000_000 && /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : d.ratio;
-    const url = await toPng(node, { width: d.w, height: d.h, pixelRatio: ratio, fontEmbedCSS: fontCss.current || undefined, cacheBust: false });
+    const url = await toPng(node, { width: d.w, height: d.h, pixelRatio: ratio, fontEmbedCSS, cacheBust: false });
     const a = document.createElement("a");
     const base = (data?.board.name || "board").replace(/[^\p{L}\p{N} _-]+/gu, "").trim().replace(/\s+/g, "_");
     a.href = url;
@@ -298,20 +301,40 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
       <div className="grid gap-4 lg:grid-cols-[400px_1fr]">
         <div className="space-y-4">
           <div className="card space-y-3 p-4">
-            <div className="label">ธีม</div>
+            <div className="label">เลย์เอาต์โปสเตอร์</div>
             <div className="grid grid-cols-2 gap-2">
-              {THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => set("theme", t.id)}
-                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition ${s.theme === t.id ? "border-gold bg-gold/10 text-gold" : "border-line bg-panel2 hover:border-muted"}`}
-                >
-                  <span className="h-6 w-6 shrink-0 rounded-full border-2 border-black" style={{ background: `linear-gradient(180deg, ${t.swatch[0]} 0 48%, #111 48% 56%, ${t.swatch[1]} 56%)` }} />
-                  {t.name}
+              {(["circle", "showcase"] as const).map(layout => (
+                <button type="button" key={layout} aria-pressed={posterLayout(s) === layout}
+                  className="rounded-lg border border-line bg-panel2 px-2 py-2 text-sm aria-pressed:border-gold aria-pressed:bg-gold/10 aria-pressed:text-gold"
+                  onClick={() => set("layout", layout)}>
+                  {layout === "circle" ? "วงกลมกลาง" : "การ์ดเด่น · ราคาล่าง"}
                 </button>
               ))}
             </div>
+            <ThemePicker selected={palette} onSelect={t => {
+              const autoTitle = palette.defaultTitle ?? DEFAULT_SETTINGS.title;
+              const title = s.title === autoTitle ? (t.defaultTitle ?? DEFAULT_SETTINGS.title) : s.title;
+              setS({ ...s, theme: t.id, title });
+            }} />
+            {palette.stickers && ["ซ้าย", "ขวา"].map((side, slot) => (
+              <div key={side}>
+                <div className="label mb-1">สติกเกอร์{side}</div>
+                <div className="grid grid-cols-7 gap-1">
+                  {["ซ่อน", ...palette.stickers!].map((name, i) => (
+                    <button key={name} type="button" title={name} aria-label={name}
+                      aria-pressed={stickerPair(s)[slot] === i - 1}
+                      className="aspect-square rounded border border-line bg-panel2 p-1 text-xs aria-pressed:border-gold aria-pressed:bg-gold/20"
+                      onClick={() => {
+                        const pair = [...stickerPair(s)];
+                        pair[slot] = i - 1;
+                        set("decorations", { ...s.decorations, [s.theme]: pair });
+                      }}>
+                      {i ? <img loading="lazy" decoding="async" src={`/poster-themes/thumbs/${palette.kit}/${name}.webp`} alt="" className="w-full" /> : name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
             <div className="label pt-1">ขนาด</div>
             <div className="grid grid-cols-2 gap-2">
               {SIZES.map((x) => (
@@ -331,12 +354,19 @@ export default function PosterStudio({ params }: { params: Promise<{ id: string 
                 <span className="label">หัวข้อใหญ่</span>
                 <input className="field" value={s.title} onChange={(e) => set("title", e.target.value)} />
               </label>
+              {posterLayout(s) === "showcase" && (
+                <label className="col-span-2">
+                  <span className="label">ชื่อรุ่น (ไม่บังคับ)</span>
+                  <input className="field" value={s.edition ?? (s.theme === "christmas" ? "Christmas Edition" : "")}
+                    placeholder="เช่น Christmas Edition" onChange={(e) => set("edition", e.target.value)} />
+                </label>
+              )}
               <label className="col-span-2">
                 <span className="label">ข้อความใต้หัวข้อ</span>
                 <input className="field" value={s.subtitle} onChange={(e) => set("subtitle", e.target.value)} />
               </label>
               <label className="col-span-2">
-                <span className="label">ชื่อร้าน (ในลูกบอล)</span>
+                <span className="label">ชื่อร้าน {posterLayout(s) === "showcase" ? "(เหนือหัวข้อ)" : "(ในลูกบอล)"}</span>
                 <input className="field" value={s.shop} placeholder="เช่น RANDAWORLD TCG" onChange={(e) => set("shop", e.target.value)} />
               </label>
               <label>

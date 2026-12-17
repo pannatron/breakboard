@@ -5,7 +5,7 @@
 // and the LAST ONE gets its own gold slab.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { fmt, prizeFallbackName } from "@/lib/calc";
-import type { PosterSettings, Theme } from "./themes";
+import { posterLayout, stickerPair, stickerUrl, type PosterSettings, type Theme } from "./themes";
 
 export type PosterItem = {
   id: number;
@@ -35,6 +35,7 @@ export type PosterData = {
 };
 
 const M = `"Montserrat","Kanit",sans-serif`;
+const pirateLabel = '"Barlow Condensed","Kanit",sans-serif';
 const F = `"Fredoka","Kanit",sans-serif`;
 
 /* ---------- helpers ---------- */
@@ -81,14 +82,16 @@ const yellowText: CSSProperties = {
     "drop-shadow(3px 0 0 #1a1a1a) drop-shadow(-3px 0 0 #1a1a1a) drop-shadow(0 3px 0 #1a1a1a) drop-shadow(0 -3px 0 #1a1a1a) drop-shadow(0 6px 0 #000)",
 };
 
-function Burst({ text, d, style }: { text: string; d: number; style?: CSSProperties }) {
+function Burst({ text, d, style, theme }: { theme: Theme; text: string; d: number; style?: CSSProperties }) {
   const pts = Array.from({ length: 24 }, (_, i) => {
     const r = 50 * (i % 2 ? 0.8 : 1);
     return `${(50 + r * Math.cos((i * Math.PI) / 12)).toFixed(1)},${(50 + r * Math.sin((i * Math.PI) / 12)).toFixed(1)}`;
   }).join(" ");
   return (
     <div style={{ position: "absolute", width: d, height: d, zIndex: 9, transform: "rotate(-8deg)", filter: "drop-shadow(0 4px 8px rgba(0,0,0,.5))", ...style }}>
-      <svg width={d} height={d} viewBox="0 0 100 100" style={{ position: "absolute", inset: 0 }}>
+      {theme.artwork ? (
+        <img alt="" src={`/poster-themes/${theme.trim ?? theme.kit}/price-badge.svg`} width={d} height={d} />
+      ) : <svg width={d} height={d} viewBox="0 0 100 100" style={{ position: "absolute", inset: 0 }}>
         <defs>
           <radialGradient id="bbBurst" cx=".4" cy=".35" r=".7">
             <stop offset="0" stopColor="#ff7a7a" />
@@ -97,19 +100,26 @@ function Burst({ text, d, style }: { text: string; d: number; style?: CSSPropert
           </radialGradient>
         </defs>
         <polygon points={pts} fill="url(#bbBurst)" stroke="#ffcb05" strokeWidth="3.5" />
-      </svg>
-      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontFamily: F, fontWeight: 700, fontSize: d * (text.length <= 6 ? 0.27 : 0.22), textShadow: "0 2px 0 rgba(0,0,0,.35)", whiteSpace: "nowrap" }}>
+      </svg>}
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: d * (theme.kit ? Math.min(0.32, 1.8 / text.length) : text.length <= 6 ? 0.27 : 0.22), textShadow: "0 2px 0 rgba(0,0,0,.35)", whiteSpace: "nowrap" }}>
         {text}
       </div>
     </div>
   );
 }
 
-function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number; last?: boolean }) {
+function CardArt({ item, w, h, last, theme }: { theme: Theme; item: PosterItem; w: number; h: number; last?: boolean }) {
   const r = Math.max(4, w * 0.04);
+  const name = item.name === prizeFallbackName(item.number, !!last) ? "" : item.name;
   if (item.photo)
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={item.photo} alt="" crossOrigin="anonymous" style={{ display: "block", width: w, height: h, objectFit: "cover", borderRadius: r }} />;
+  if (theme.artwork) return (
+    <div style={{ position: "relative", width: w, height: h, color: "#281e3a" }}>
+      <img src={`/poster-themes/${theme.id}/card-back.webp`} alt="" style={{ width: w, height: h, borderRadius: r }} />
+      <div style={{ position: "absolute", bottom: "6%", width: "100%", textAlign: "center", padding: "0 5%", fontSize: w * 0.08, fontWeight: 800, maxHeight: "24%", overflow: "hidden", overflowWrap: "anywhere" }}>{name}</div>
+    </div>
+  );
   // No photo yet: a tidy placeholder with the number and name, so the board still looks finished.
   return (
     <div
@@ -132,7 +142,7 @@ function CardArt({ item, w, h, last }: { item: PosterItem; w: number; h: number;
       <div style={{ fontFamily: F, fontWeight: 700, fontSize: w * 0.34, lineHeight: 1, opacity: 0.35 }}>{last ? "★" : item.number ?? "?"}</div>
       <div style={{ fontFamily: M, fontWeight: 800, fontSize: Math.max(9, w * 0.085), lineHeight: 1.2, overflow: "hidden", maxHeight: h * 0.45 }}>
         {/* A prize saved without a name shows only its number here. */}
-        {item.name === prizeFallbackName(item.number, !!last) ? "" : item.name}
+        {name}
       </div>
     </div>
   );
@@ -172,11 +182,15 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
             background: "linear-gradient(180deg,#fff6b0,#ffcb05 55%,#d99a00)",
             border: `${3 * k}px solid #1b1b1b`,
             boxShadow: `0 0 0 ${2 * k}px #fff3c4,0 0 26px rgba(255,210,60,.95),0 6px 14px rgba(0,0,0,.45)`,
-            fontFamily: M,
+            fontFamily: theme.kit ? pirateLabel : M,
             fontWeight: 900,
             fontSize: w * 0.13,
             letterSpacing: w * 0.008,
             color: "#b5141f",
+            ...sign(theme, "last", theme.kit === "onepiece"
+              ? `${w * 0.155}px ${w * 0.22}px ${w * 0.063}px`
+              : `${w * 0.103}px ${w * 0.28}px ${w * 0.084}px`),
+            ...(theme.kit && { top: -w * 0.32 }),
           }}
         >
           LAST ONE
@@ -188,7 +202,7 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
           width: fw,
           padding: `${7 * k}px ${7 * k}px ${9 * k}px`,
           borderRadius: 10 * k > 12 ? 12 : 10,
-          background: gold ? "linear-gradient(165deg,#fffbe6 0%,#fff1b8 40%,#f0cf6a 100%)" : "linear-gradient(165deg,#ffffff 0%,#f1f2f6 40%,#d5d8e1 100%)",
+          background: theme.frame ?? (theme.artwork ? (theme.kit === "onepiece" ? "linear-gradient(120deg,#b7652e,#ffdfa2,#a64a1d)" : "linear-gradient(120deg,#633a95,#fed67c,#421562)") : gold ? "linear-gradient(165deg,#fffbe6 0%,#fff1b8 40%,#f0cf6a 100%)" : "linear-gradient(165deg,#ffffff 0%,#f1f2f6 40%,#d5d8e1 100%)"),
           boxShadow: ring,
           boxSizing: "border-box",
         }}
@@ -201,18 +215,18 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
               alignItems: "center",
               justifyContent: "center",
               padding: `${2 * k}px ${5 * k}px`,
-              background: "#fff",
+              background: theme.artwork ? "#fff1cf" : "#fff",
               border: `${2 * k}px solid #d9232c`,
               borderRadius: 3,
-              fontFamily: M,
+              fontFamily: theme.kit ? pirateLabel : M,
               fontWeight: 900,
               fontStyle: "italic",
-              fontSize: (last ? 17 : 11) * k,
+              fontSize: (last ? 17 : theme.kit ? 15 : 11) * k,
               lineHeight: 1.05,
               whiteSpace: "nowrap",
             }}
           >
-            <span style={{ color: "#1b3ea6" }}>PSA</span>&nbsp;<span style={{ color: "#d9232c" }}>10</span>
+            <span style={{ color: "#1b3ea6" }}>PSA</span>&nbsp;<span style={{ color: theme.kit ? "#961422" : "#d9232c" }}>10</span>
           </div>
           {!last && (
             <div
@@ -222,11 +236,11 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
                 alignItems: "baseline",
                 justifyContent: "center",
                 gap: 3 * k,
-                background: "#fff",
+                background: theme.artwork ? "#fff1cf" : "#fff",
                 border: `${2 * k}px solid #1a1a1a`,
                 borderRadius: 3,
                 color: "#111",
-                fontFamily: M,
+                fontFamily: theme.kit ? pirateLabel : M,
                 fontWeight: 900,
                 fontSize: (kind === "small" ? 34 : 26) * k,
                 lineHeight: 1,
@@ -242,11 +256,11 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
         </div>
         <div style={{ display: "flex", gap: innerGap }}>
           {cards.map((c) => (
-            <CardArt key={c.id} item={c} w={cw} h={ch} last={last} />
+            <CardArt theme={theme} key={c.id} item={c} w={cw} h={ch} last={last} />
           ))}
         </div>
       </div>
-      {price && (kind === "hero" ? <Burst text={price} d={w * 0.5} style={{ right: -w * 0.12, bottom: w * 0.18 }} /> : <Burst text={price} d={w * 0.44} style={{ right: -w * 0.1, bottom: -w * 0.1 }} />)}
+      {price && (kind === "hero" ? <Burst theme={theme} text={price} d={w * 0.5} style={{ right: -w * 0.12, bottom: w * 0.18 }} /> : <Burst theme={theme} text={price} d={w * 0.44} style={{ right: -w * 0.1, bottom: -w * 0.1 }} />)}
       {item.pop && (
         <div
           style={{
@@ -266,8 +280,8 @@ function Slab({ item, w, kind, price, theme, gap = 18 }: { item: PosterItem; w: 
             boxShadow: "0 0 14px rgba(255,200,60,.55),0 6px 12px rgba(0,0,0,.6)",
           }}
         >
-          <span style={{ fontFamily: M, fontWeight: 800, fontSize: w * 0.042, letterSpacing: w * 0.006, color: "#ffd34d", whiteSpace: "nowrap" }}>PSA 10 POP</span>
-          <span style={{ fontFamily: F, fontWeight: 700, fontSize: w * 0.1, color: "#fff", marginTop: w * 0.008 }}>{item.pop}</span>
+          <span style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 800, fontSize: w * (theme.kit ? 0.052 : 0.042), letterSpacing: w * 0.006, color: "#ffd34d", whiteSpace: "nowrap" }}>PSA 10 POP</span>
+          <span style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: w * (theme.kit ? 0.115 : 0.1), color: "#fff", marginTop: w * 0.008 }}>{item.pop}</span>
         </div>
       )}
     </div>
@@ -380,20 +394,51 @@ function Backdrop({ w, h, theme, rayY }: { w: number; h: number; theme: Theme; r
   );
 }
 
-function Title({ d, ts }: { d: PosterData; ts: number }) {
+type SignKind = "hits" | "psa" | "last" | "buyback" | "subtitle" | "deal";
+
+function sign(theme: Theme, kind: SignKind, padding: string): CSSProperties | undefined {
+  if (!theme.kit) return;
+  const src = kind === "deal"
+    ? `/poster-themes/${theme.trim ?? theme.kit}/ribbon.svg`
+    : `/poster-themes/signs/${theme.id}/${kind}.webp`;
+  const dark = kind === "buyback" || kind === "subtitle";
+  return {
+    background: `url(${src}) center / 100% 100% no-repeat`,
+    padding, border: 0, borderRadius: 0, boxShadow: "none",
+    color: dark ? "#fff4ce" : "#391706",
+    textShadow: dark ? "0 2px 2px #000" : "none",
+  };
+}
+
+function Title({ d, ts, edition }: { d: PosterData; ts: number; edition?: string }) {
   const { s, theme } = d;
   return (
     <div style={{ textAlign: "center", lineHeight: 1 }}>
-      <div style={{ ...yellowText, fontSize: ts, letterSpacing: 4 }}>{s.title || " "}</div>
+      {theme.heading ? (
+        <div style={{
+          ...yellowText, fontFamily: `"${theme.heading}", "Chonburi", serif`,
+          color: theme.headingColor ?? "#ffda6b", fontWeight: theme.trim ? 900 : 400,
+          fontSize: ts * Math.min(1.1, (d.w > d.h ? 17 : 11) / Math.max(1, s.title.length)),
+          letterSpacing: 1, textTransform: "uppercase", whiteSpace: "nowrap",
+          textShadow: "0 3px 0 #8c4316",
+        }}>{s.title || " "}</div>
+      ) : (
+        <div style={{ ...yellowText, fontSize: ts, letterSpacing: 4 }}>{s.title || " "}</div>
+      )}
+      {edition && <div style={{
+        fontFamily: F, fontWeight: 700, fontSize: ts * 0.53, margin: "8px 0",
+        color: "#fff9e8", textShadow: "0 3px 0 #85091c,0 0 6px #510417",
+        WebkitTextStroke: "4px #a21027", paintOrder: "stroke fill", whiteSpace: "nowrap",
+      }}>{edition}</div>}
       <div
         style={{
-          fontFamily: M,
+          fontFamily: theme.kit ? pirateLabel : M,
           fontWeight: 800,
           fontSize: ts * 0.24,
           color: "#fff",
-          marginTop: ts * 0.12,
+          marginTop: ts * (theme.kit ? 0.06 : 0.12),
           letterSpacing: ts * 0.08,
-          textShadow: "0 3px 0 #000",
+          textShadow: theme.kit ? "0 2px 2px #000,0 0 6px #000,0 0 10px #000" : "0 3px 0 #000",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -414,13 +459,20 @@ function Title({ d, ts }: { d: PosterData; ts: number }) {
               background: theme.badge,
               border: `3px solid ${theme.badgeBorder}`,
               boxShadow: "0 0 0 2px #000,0 0 18px rgba(255,255,255,.25)",
+              ...sign(theme, "hits", `${ts * 0.23}px ${ts * 0.64}px ${ts * 0.17}px`),
             }}
           >
-            <span style={{ fontFamily: F, fontWeight: 700, fontSize: ts * 0.46, lineHeight: 1 }}>{d.hits}</span>
-            <span style={{ fontFamily: M, fontWeight: 900, fontSize: ts * 0.26 }}>HITS</span>
+            <span style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: ts * 0.46, lineHeight: 1 }}>{d.hits}</span>
+            <span style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: ts * 0.26 }}>HITS</span>
           </span>
         )}
-        {s.subtitle}
+        {theme.kit && s.subtitle ? (
+          <span style={{
+            ...sign(theme, "subtitle", theme.kit === "onepiece" ? "1.42em 4.5em 0.65em" : "1.1em 5.6em"),
+            fontSize: "1.28em", letterSpacing: "0.09em",
+            ...(theme.kit === "onepiece" && { marginTop: "-0.65em" }),
+          }}>{s.subtitle}</span>
+        ) : s.subtitle}
         {s.allPsa10 && (
           <span
             style={{
@@ -435,11 +487,12 @@ function Title({ d, ts }: { d: PosterData; ts: number }) {
               border: "3px solid #1a1a1a",
               boxShadow: "0 0 0 2px #ffcb05,0 0 18px rgba(255,220,60,.6)",
               textShadow: "none",
+              ...sign(theme, "psa", `${ts * 0.21}px ${ts * 0.61}px`),
             }}
           >
-            <span style={{ fontFamily: M, fontWeight: 900, fontSize: ts * 0.26, color: "#1a1a1a" }}>ALL</span>
-            <span style={{ fontFamily: M, fontWeight: 900, fontStyle: "italic", fontSize: ts * 0.4, lineHeight: 1, color: "#1b3ea6" }}>
-              PSA <span style={{ color: "#d9232c" }}>10</span>
+            <span style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: ts * 0.26, color: "#1a1a1a" }}>ALL</span>
+            <span style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontStyle: "italic", fontSize: ts * 0.4, lineHeight: 1, color: "#1b3ea6" }}>
+              PSA <span style={{ color: theme.kit ? "#961422" : "#d9232c" }}>10</span>
             </span>
           </span>
         )}
@@ -461,30 +514,36 @@ function Ball({ d, p }: { d: PosterData; p: number }) {
         flexDirection: "column",
         alignItems: "center",
         textAlign: "center",
-        background: "#fff",
+        background: theme.artwork ? "#fff0cf" : "#fff",
         border: "6px solid #1b1b1b",
         boxShadow: theme.ballRing,
+        ...(theme.artwork && { background: "transparent", border: 0, boxShadow: "none" }),
         boxSizing: "border-box",
         flex: "none",
       }}
     >
-      <div style={{ position: "absolute", inset: 0, borderRadius: "50%", overflow: "hidden" }}>
-        <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: "47%", background: theme.ballTop }} />
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
-          <defs>
-            <clipPath id="bbBall">
-              <rect x="0" y="0" width="100" height="47" />
-            </clipPath>
-          </defs>
-          <g clipPath="url(#bbBall)" dangerouslySetInnerHTML={{ __html: theme.ballShapes }} />
-        </svg>
-        <div style={{ position: "absolute", left: 0, right: 0, top: "47%", height: "6%", background: "#1b1b1b" }} />
-      </div>
+      {theme.artwork ? (
+        <img alt="" src={`/poster-themes/${theme.trim ?? theme.kit}/price-panel.webp`} style={{ position: "absolute", inset: 0, width: p, height: p }} />
+      ) : (
+        <div style={{ position: "absolute", inset: 0, borderRadius: "50%", overflow: "hidden" }}>
+          <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: "47%", background: theme.ballTop }} />
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
+            <defs>
+              <clipPath id="bbBall">
+                <rect x="0" y="0" width="100" height="47" />
+              </clipPath>
+            </defs>
+            <g clipPath="url(#bbBall)" dangerouslySetInnerHTML={{ __html: theme.ballShapes }} />
+          </svg>
+          <div style={{ position: "absolute", left: 0, right: 0, top: "47%", height: "6%", background: "#1b1b1b" }} />
+        </div>
+      )}
       <div style={{ position: "relative", height: "47%", width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p * 0.01, paddingTop: p * 0.08, paddingBottom: d.deal ? p * 0.06 : 0 }}>
-        <div style={{ fontFamily: M, fontWeight: 800, letterSpacing: 4, fontSize: p * 0.04, color: theme.priceLabel }}>PRICE PER SP</div>
+        <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 800, letterSpacing: theme.kit ? 2 : 4, fontSize: p * (theme.kit ? 0.045 : 0.04), color: theme.priceLabel,
+          ...(theme.kit && { background: "#130e1be8", borderRadius: p * 0.025, padding: "0.1em 0.6em", lineHeight: 1.1 }) }}>PRICE PER SP</div>
         <div style={{ display: "flex", alignItems: "baseline", gap: p * 0.015 }}>
-          <span style={{ ...yellowText, fontSize: p * (fmt(d.pricePerSp).length > 6 ? 0.13 : 0.155), lineHeight: 0.95 }}>{fmt(d.pricePerSp)}</span>
-          <span style={{ ...yellowText, fontSize: p * 0.085 }}>/SP</span>
+          <span style={{ ...yellowText, fontFamily: theme.kit ? pirateLabel : F, fontSize: p * (fmt(d.pricePerSp).length > 6 ? 0.13 : 0.155), lineHeight: 0.95 }}>{fmt(d.pricePerSp)}</span>
+          <span style={{ ...yellowText, fontFamily: theme.kit ? pirateLabel : F, fontSize: p * 0.085 }}>/SP</span>
         </div>
       </div>
       {d.deal && (
@@ -503,35 +562,36 @@ function Ball({ d, p }: { d: PosterData; p: number }) {
             background: "radial-gradient(ellipse at 50% 30%,#ffe46b,#ffcb05 55%,#e0a800)",
             border: "4px solid #1b1b1b",
             boxShadow: "0 0 0 3px #fff,0 0 30px rgba(255,220,60,.7),0 10px 20px rgba(0,0,0,.45)",
+            ...sign(theme, "deal", `${p * 0.032}px ${p * 0.155}px`),
           }}
         >
           {s.showSave && d.deal.save > 0 && (
-            <div style={{ position: "absolute", right: -p * 0.07, bottom: -p * 0.035, transform: "rotate(-8deg)", background: "#e3262f", color: "#fff", fontFamily: M, fontWeight: 900, fontSize: p * 0.03, letterSpacing: 1, padding: "5px 10px", borderRadius: 999, border: "2px solid #fff", boxShadow: "0 3px 8px rgba(0,0,0,.4)" }}>
+            <div style={{ position: "absolute", right: -p * 0.07, bottom: -p * 0.035, transform: "rotate(-8deg)", background: theme.kit ? "#a30c1e" : "#e3262f", color: "#fff", fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: p * (theme.kit ? 0.036 : 0.03), letterSpacing: 1, padding: "5px 10px", borderRadius: 999, border: "2px solid #fff", boxShadow: "0 3px 8px rgba(0,0,0,.4)" }}>
               SAVE {fmt(d.deal.save)}
             </div>
           )}
-          <div style={{ fontFamily: M, fontWeight: 900, fontSize: p * 0.036, letterSpacing: 4, color: "#1a1a1a" }}>{d.deal.n} SP DEAL</div>
+          <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: p * 0.036, letterSpacing: 4, color: "#1a1a1a" }}>{d.deal.n} SP DEAL</div>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "center", gap: p * 0.025, marginTop: 4 }}>
             {d.deal.old > d.deal.now && (
-              <span style={{ position: "relative", fontFamily: F, fontWeight: 700, fontSize: p * 0.05, color: "#6b5a1a" }}>
+              <span style={{ position: "relative", fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: p * 0.05, color: theme.kit ? "#493412" : "#6b5a1a" }}>
                 {fmt(d.deal.old)}
                 <span style={{ position: "absolute", left: "-8%", right: "-8%", top: "50%", height: 3, background: "#e3262f", transform: "rotate(-12deg)" }} />
               </span>
             )}
-            <span style={{ fontFamily: F, fontWeight: 700, fontSize: p * 0.11, color: "#e3262f", textShadow: "0 3px 0 #7a0a14" }}>{fmt(d.deal.now)}</span>
+            <span style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: p * 0.11, color: theme.kit ? "#9b0818" : "#e3262f", textShadow: theme.kit ? "0 1px 0 #fff5cb" : "0 3px 0 #7a0a14" }}>{fmt(d.deal.now)}</span>
           </div>
         </div>
       )}
-      <div style={{ position: "absolute", top: "53%", height: "47%", width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p * 0.012, paddingTop: d.deal ? p * 0.1 : 0, paddingBottom: p * 0.06, color: "#1a1a1a" }}>
+      <div style={{ position: "absolute", top: "53%", height: "47%", width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p * 0.012, paddingTop: d.deal ? p * 0.1 : 0, paddingBottom: p * (theme.artwork ? 0.13 : 0.06), color: "#1a1a1a" }}>
         <div style={{ display: "flex", alignItems: "center", gap: p * 0.05 }}>
           <div>
-            <div style={{ fontFamily: M, fontWeight: 800, letterSpacing: 4, fontSize: p * 0.035, color: "#d8232f" }}>ONLY</div>
-            <div style={{ fontFamily: F, fontWeight: 700, fontSize: p * 0.095, lineHeight: 1 }}>{d.totalSp} SP</div>
+            <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 800, letterSpacing: theme.artwork ? 1 : 4, fontSize: p * (theme.kit ? 0.04 : 0.035), color: theme.kit ? "#901423" : "#d8232f" }}>ONLY</div>
+            <div style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: p * (theme.artwork ? 0.076 : 0.095), lineHeight: 1 }}>{d.totalSp} SP</div>
           </div>
           <div style={{ width: 2, height: p * 0.1, background: "#c8cfdd" }} />
           <div>
-            <div style={{ fontFamily: M, fontWeight: 800, letterSpacing: 4, fontSize: p * 0.035, color: "#d8232f" }}>{s.allPsa10 ? "GUARANTEED" : "TOTAL"}</div>
-            <div style={{ fontFamily: F, fontWeight: 700, fontSize: p * 0.095, lineHeight: 1 }}>{s.allPsa10 ? "PSA 10" : `${d.hits} HITS`}</div>
+            <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 800, letterSpacing: theme.artwork ? 1 : 4, fontSize: p * (theme.kit ? 0.04 : 0.035), color: theme.kit ? "#901423" : "#d8232f" }}>{s.allPsa10 ? "GUARANTEED" : "TOTAL"}</div>
+            <div style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: p * (theme.artwork ? 0.076 : 0.095), lineHeight: 1 }}>{s.allPsa10 ? "PSA 10" : `${d.hits} HITS`}</div>
           </div>
         </div>
         {s.shop && <div style={{ fontFamily: `${M}`, fontWeight: 900, fontSize: p * 0.036, letterSpacing: 1, whiteSpace: "nowrap" }}>{s.shop}</div>}
@@ -557,11 +617,13 @@ function Seal({ d, size }: { d: PosterData; size: number }) {
         background: theme.badge,
         border: `6px solid ${theme.badgeBorder}`,
         boxShadow: theme.badgeGlow,
+        ...sign(theme, "buyback", "0"),
+        ...(theme.artwork && { height: size * (theme.kit === "yugioh" ? 0.94 : 0.78) }),
         boxSizing: "border-box",
       }}
     >
-      <div style={{ fontFamily: M, fontWeight: 900, fontSize: size * 0.13, letterSpacing: 3, color: "#fff", textShadow: "0 2px 0 #000" }}>BUYBACK</div>
-      <div style={{ fontFamily: F, fontWeight: 700, fontSize: size * (fmt(d.buyback).length > 5 ? 0.26 : 0.32), color: "#ffcb05", marginTop: 4, textShadow: "0 4px 0 #000" }}>{fmt(d.buyback)}</div>
+      <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: size * (theme.artwork ? 0.115 : 0.13), letterSpacing: theme.artwork ? 0 : 3, color: "#fff", textShadow: "0 2px 0 #000" }}>BUYBACK</div>
+      <div style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: size * (theme.artwork ? Math.min(theme.kit === "yugioh" ? 0.20 : 0.28, 1.05 / fmt(d.buyback).length) : fmt(d.buyback).length > 5 ? 0.26 : 0.32), color: "#ffcb05", marginTop: 4, textShadow: "0 4px 0 #000" }}>{fmt(d.buyback)}</div>
     </div>
   );
 }
@@ -581,14 +643,15 @@ function Banner({ d }: { d: PosterData }) {
         background: theme.badge,
         border: `5px solid ${theme.badgeBorder}`,
         boxShadow: theme.badgeGlow,
+        ...sign(theme, "buyback", "35px 105px"),
       }}
     >
-      <div style={{ fontFamily: M, fontWeight: 900, fontSize: 40, lineHeight: 0.95, letterSpacing: 4, color: "#fff", textShadow: "0 3px 0 #000" }}>
+      <div style={{ fontFamily: theme.kit ? pirateLabel : M, fontWeight: 900, fontSize: theme.kit ? 32 : 40, lineHeight: 0.95, letterSpacing: 4, color: "#fff", textShadow: "0 3px 0 #000" }}>
         BUY
         <br />
         BACK
       </div>
-      <div style={{ fontFamily: F, fontWeight: 700, fontSize: 104, lineHeight: 1, color: "#ffcb05", textShadow: "0 6px 0 #000,0 0 18px rgba(255,240,120,.5)" }}>{fmt(d.buyback)}</div>
+      <div style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 700, fontSize: theme.kit ? 76 : 104, lineHeight: 1, color: "#ffcb05", textShadow: "0 6px 0 #000,0 0 18px rgba(255,240,120,.5)" }}>{fmt(d.buyback)}</div>
     </div>
   );
 }
@@ -603,7 +666,10 @@ function lastGroup(lasts: PosterItem[]): PosterItem[] {
 
 const priceOf = (d: PosterData, it: PosterItem) => (d.s.showPrices && it.value ? fmt(it.value) : undefined);
 
+const span = (it: PosterItem) => 1 + (it.extra?.length ?? 0);
+
 function grid(items: PosterItem[], bw: number, cols: number, d: PosterData, gap: number) {
+  cols = Math.max(cols, ...items.map(span));
   return (
     <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${bw}px)`, gap, justifyContent: "center", padding: `${bw * 0.06}px ${bw * 0.1}px` }}>
       {items.map((it) => (
@@ -627,6 +693,7 @@ function Horizontal({ d }: { d: PosterData }) {
   const loGap = 22;
   const loAll = lasts.length ? lasts.length * loW + (lasts.length - 1) * loGap : 0;
   const sideTop = 612, sideH = h - sideTop - 16;
+  const inset = d.theme.artwork ? Math.round(w * 0.16) : 40;
   const leftX = showSeal ? 210 : 30;
   const leftW = w / 2 - 240 - 20 - leftX;
   const rightX = w / 2 + 240 + 20;
@@ -637,7 +704,7 @@ function Horizontal({ d }: { d: PosterData }) {
         <Title d={d} ts={62} />
       </div>
       {top.length > 0 && (
-        <Fit w={w - 80} h={465} style={{ left: 40, top: 120 }}>
+        <Fit w={w - 2 * inset} h={465} style={{ left: inset, top: 120 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 46, padding: "20px 40px" }}>
             {top.map((it, i) => (
               <Slab key={it.id} item={it} w={i === 0 ? Math.round(tw * 1.08) : tw} kind={i === 0 ? "hero" : "top"} price={priceOf(d, it)} theme={d.theme} />
@@ -645,7 +712,7 @@ function Horizontal({ d }: { d: PosterData }) {
           </div>
         </Fit>
       )}
-      <div style={{ position: "absolute", left: "50%", top: top.length ? 606 : 300, transform: "translateX(-50%)", zIndex: 6 }}>
+      <div style={{ position: "absolute", left: "50%", top: top.length ? (d.theme.artwork ? 586 : 606) : 300, transform: "translateX(-50%)", zIndex: 6 }}>
         <Ball d={d} p={470} />
       </div>
       {left.length > 0 && (
@@ -682,7 +749,7 @@ function Vertical({ d }: { d: PosterData }) {
   const titleH = ts * 1.75 + 30 * k;
   const showBanner = d.s.showBuyback && d.buyback > 0;
   const bannerH = showBanner ? 150 * k : 0;
-  const bodyTop = titleH + 10 * k;
+  const bodyTop = d.theme.artwork ? 314 * k : titleH + 10 * k;
   const bodyH = h - bodyTop - bannerH - 30 * k;
 
   const tw = 260, pw = 400, bw = 150;
@@ -694,7 +761,11 @@ function Vertical({ d }: { d: PosterData }) {
   return (
     <>
       <div style={{ position: "absolute", left: 0, right: 0, top: 22 * k }}>
-        <Title d={d} ts={ts} />
+        {d.theme.kit ? (
+          <Fit w={w - 24 * k} h={171 * k} max={1} style={{ left: 12 * k, top: 0 }}>
+            <Title d={d} ts={ts} />
+          </Fit>
+        ) : <Title d={d} ts={ts} />}
       </div>
       <Fit w={w - 40 * k} h={bodyH} max={3} style={{ left: 20 * k, top: bodyTop }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: tall ? 80 : 34, padding: "26px 40px 20px" }}>
@@ -725,15 +796,172 @@ function Vertical({ d }: { d: PosterData }) {
   );
 }
 
+// A card-first poster with the offer and final prizes in a separate strip.
+function Showcase({ d }: { d: PosterData }) {
+  const { w, h, theme, s, top, small, lasts, deal } = d;
+  const wide = w > h;
+  const k = wide ? 1 : w / 1080;
+  const edge = 32 * k;
+  const width = w - 2 * edge;
+  const edition = s.edition ?? (theme.id === "christmas" ? "Christmas Edition" : "");
+  const header = wide ? (edition ? 204 : 174) : Math.min(290 * k, h * 0.18);
+  const footer = (wide ? 170 : 200) * k;
+  const bottom = h - footer - edge;
+  const body = bottom - header - edge;
+  const heroH = !top.length ? 0 : !small.length ? body : body * (wide ? 0.52 : h / w > 1.5 && small.length >= 10 ? 0.33 : 0.47);
+  const gridH = body - heroH;
+  const gold = theme.headingColor ?? "#ffdc85";
+  const dark = "#071b39";
+  const accent = theme.id === "christmas" ? "#9c1128" : theme.swatch[0];
+  const buy = s.showBuyback && d.buyback > 0;
+  const side = lasts.length || buy ? width * (wide ? 0.39 : 0.43) : 0;
+  const ordered = top.slice(1);
+  ordered.splice(Math.floor(top.length / 2), 0, ...top.slice(0, 1));
+  // Measure rows without splitting a prize across columns.
+  let cols = 1, best = 0;
+  const count = small.reduce((sum, it) => sum + span(it), 0);
+  for (let n = Math.max(1, ...small.map(span)); n <= count; n++) {
+    let rows = 1, used = 0;
+    for (const item of small) {
+      if (used + span(item) > n) { rows++; used = 0; }
+      used += span(item);
+    }
+    const size = Math.min(width / n, gridH / rows / 1.52);
+    if (size > best) { best = size; cols = n; }
+  }
+  const card = (it: PosterItem, size: number, featured = false, last = false) => {
+    const hero = it === top[0];
+    const cards = [it, ...(it.extra ?? [])];
+    const gap = featured ? 28 : 18;
+    const cardWidth = size * (featured ? 0.854 : 0.9);
+    const price = last ? s.showLastPrice && it.value ? fmt(it.value) : undefined : featured ? priceOf(d, it) : undefined;
+    const label = last ? "PSA 10" : `No. ${it.number ?? "–"}`;
+    return (
+      <div key={it.id} style={{
+        position: "relative", width: cards.length * size + (cards.length - 1) * gap,
+        gridColumn: `span ${cards.length}`, padding: size * (featured ? 0.055 : 0.032),
+        borderRadius: size * 0.075, background: featured ? (hero ? "#ad550f" : accent) : "#fff6dc",
+        border: `${size * 0.018}px solid ${featured ? gold : "#fff"}`,
+        boxShadow: `0 0 0 4px ${dark},0 9px 18px #0006`, textAlign: "center", lineHeight: 1.1,
+        boxSizing: "border-box", flex: "none", fontWeight: 900,
+      }}>
+        {featured && <div style={{
+          position: "absolute", top: 0, left: "50%", transform: "translate(-50%,-58%)",
+          padding: "0.17em 0.85em", borderRadius: 99, background: gold, color: "#321704",
+          fontSize: size * 0.105, border: "3px solid #612d0d", boxShadow: "0 4px 10px #0006", whiteSpace: "nowrap",
+        }}>{label}</div>}
+        <div style={{
+          marginTop: featured ? size * 0.05 : 0, marginBottom: size * 0.028, borderRadius: size * 0.035,
+          color: featured || last ? "#9d1424" : "white", background: featured || last ? "#fff" : dark,
+          fontSize: size * (featured ? 0.088 : 0.125), padding: "0.12em", whiteSpace: "nowrap",
+        }}>{featured ? "PSA 10" : label}</div>
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          {cards.map(c => <CardArt key={c.id} item={c} w={cardWidth} h={size * (featured ? 1.18 : 1.25)} last={last} theme={theme} />)}
+        </div>
+        {it.pop && <span style={{ position: "absolute", bottom: "9%", left: 0, background: dark, color: "#ffe697", padding: "0.24em 0.5em", fontSize: size * 0.067, borderRadius: 8 }}>POP {it.pop}</span>}
+        {price && <div style={{
+          position: "absolute", bottom: 0, left: "50%", transform: "translate(-50%,48%)",
+          background: "linear-gradient(#bf1633,#760924)", color: "#fff8d3", padding: "0.1em 0.55em",
+          borderRadius: 99, border: "4px solid #ffda86", whiteSpace: "nowrap", boxShadow: "0 5px 10px #0006",
+          fontSize: size * Math.min(last ? 0.18 : 0.15, 1.24 / price.length),
+        }}>{price}</div>}
+      </div>
+    );
+  };
+  return (
+    <div style={{ fontFamily: theme.kit ? pirateLabel : F, fontWeight: 900 }}>
+      <Fit w={w * 0.72} h={header - 14} max={1.5} style={{ left: w * 0.14, top: 5 }}>
+        <div style={{ textAlign: "center" }}>
+          {s.shop && <div style={{ color: "#ffecb9", background: "#07162ee8", borderRadius: 8, padding: "3px 18px", width: "fit-content", margin: "0 auto 5px", fontSize: 20, letterSpacing: 4 }}>{s.shop}</div>}
+          <Title d={d} ts={70} edition={edition} />
+        </div>
+      </Fit>
+      {top.length > 0 && (
+        <Fit w={width * (wide ? 0.78 : 1)} h={heroH} max={3} style={{ top: header, left: edge + (wide ? width * 0.11 : 0) }}>
+          <div style={{ display: "flex", gap: 28, alignItems: "center", padding: "48px 20px" }}>
+            {ordered.map(it => card(it, it === top[0] ? 272 : 208, true))}
+          </div>
+        </Fit>
+      )}
+      {small.length > 0 && (
+        <Fit w={width} h={gridH} max={4} style={{ top: header + heroH, left: edge }}>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 150px)`, gap: 18, padding: 14 }}>
+            {small.map(it => card(it, 150))}
+          </div>
+        </Fit>
+      )}
+      <div style={{
+        position: "absolute", top: bottom, left: edge, width, height: footer, borderRadius: 26,
+        background: dark, boxShadow: `0 0 0 3px ${gold},0 8px 22px #0006`, color: "#fff7dd", textAlign: "center",
+      }}>
+        {!!side && <Fit w={side} h={footer - 12} max={2} style={{ left: 0, top: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 18, padding: "14px 20px", whiteSpace: "nowrap" }}>
+            {lasts.length > 0 && <div style={{ fontSize: 26, color: gold, fontFamily: M, fontWeight: 900 }}>LAST ONE</div>}
+            {lastGroup(lasts).map(it => card(it, 106, false, true))}
+            {buy && <div style={{ fontSize: 25, lineHeight: 1.1 }}>BUYBACK<div style={{ color: gold, fontSize: 48 }}>{fmt(d.buyback)}</div></div>}
+          </div>
+        </Fit>}
+        {!!side && <div style={{ position: "absolute", left: side, top: "14%", bottom: "14%", width: 2, background: gold }} />}
+        <Fit w={width - side - 18} h={footer - 12} max={2} style={{ left: side + 9, top: 6 }}>
+          <div style={{ lineHeight: 1.05, padding: "6px 16px", whiteSpace: "nowrap" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 38 }}>
+              <div style={{ fontSize: 22, letterSpacing: 2 }}>PRICE PER SP<div style={{ color: gold, fontSize: 70 }}>{fmt(d.pricePerSp)}</div></div>
+              {deal && <div style={{ padding: "7px 26px", background: "#ffe59a", color: "#501c10", borderRadius: 16, fontSize: 21 }}>
+                {deal.n} SP DEAL {deal.old > deal.now && <s>{fmt(deal.old)}</s>}
+                <div style={{ color: "#960b1a", fontSize: 50 }}>{fmt(deal.now)}</div>
+                {s.showSave && deal.save > 0 && <div style={{ fontSize: 17 }}>SAVE {fmt(deal.save)}</div>}
+              </div>}
+            </div>
+            <div style={{ marginTop: 8, paddingTop: 7, borderTop: `2px solid ${gold}`, fontSize: 24, letterSpacing: 1 }}>
+              ONLY {d.totalSp} SP　✦　{s.allPsa10 ? "GUARANTEED PSA 10" : `${d.hits} HITS`}
+            </div>
+          </div>
+        </Fit>
+      </div>
+    </div>
+  );
+}
+
 export function PosterArt({ d, nodeRef }: { d: PosterData; nodeRef?: React.Ref<HTMLDivElement> }) {
   const horizontal = d.w > d.h;
+  const showcase = posterLayout(d.s) === "showcase";
+  // Keep the dragon faces clear of the featured cards on wide posters.
+  const dragon = horizontal && (d.theme.id === "blue-eyes" || d.theme.id === "red-eyes");
   const k = d.w / 1080;
   return (
     <div ref={nodeRef} translate="no" style={{ position: "relative", width: d.w, height: d.h, overflow: "hidden", background: d.theme.stage, color: "#fff", fontFamily: M }}>
-      <Backdrop w={d.w} h={d.h} theme={d.theme} rayY={horizontal ? 500 : d.h * 0.45} />
-      <Icon kind={d.theme.icon} x={d.w * 0.04} y={horizontal ? 4 : 10 * k} s={(horizontal ? 37 : 40) * (horizontal ? 1 : k)} rot={-14} />
-      <Icon kind={d.theme.icon} x={d.w * 0.92} y={horizontal ? 4 : 10 * k} s={(horizontal ? 37 : 40) * (horizontal ? 1 : k)} rot={14} />
-      {horizontal ? <Horizontal d={d} /> : <Vertical d={d} />}
+      {d.theme.artwork ? (
+        <>
+          <img alt="" src={d.theme.artwork} style={{
+            position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover",
+            transform: dragon ? "scale(1.135)" : undefined,
+            transformOrigin: d.theme.id === "blue-eyes" ? "left center" : "right center",
+          }} />
+          {!horizontal && (
+            <div style={{ position: "absolute", inset: 0, height: d.w * 0.56,
+              maskImage: "linear-gradient(black 40%, transparent 99%)",
+              background: `url(${d.theme.artwork}) center / cover` }} />
+          )}
+        </>
+      ) : (
+        <>
+          <Backdrop w={d.w} h={d.h} theme={d.theme} rayY={horizontal ? 500 : d.h * 0.45} />
+          <Icon kind={d.theme.icon} x={d.w * 0.04} y={horizontal ? 4 : 10 * k} s={(horizontal ? 37 : 40) * (horizontal ? 1 : k)} rot={-14} />
+          <Icon kind={d.theme.icon} x={d.w * 0.92} y={horizontal ? 4 : 10 * k} s={(horizontal ? 37 : 40) * (horizontal ? 1 : k)} rot={14} />
+        </>
+      )}
+      {d.theme.stickers && [0, 1].map((side) => {
+        const src = stickerUrl(d.theme, stickerPair(d.s)[side]);
+        const size = showcase ? (horizontal ? 144 : 120 * k) : horizontal ? 188 : 140 * k;
+        return src && (
+          <img key={side} src={src} alt="" style={{
+            position: "absolute", width: size, height: size,
+            top: showcase ? (horizontal ? 190 : 50 * k) : horizontal ? 453 : 172 * k,
+            [side ? "right" : "left"]: horizontal ? 30 : 10 * k,
+          }} />
+        );
+      })}
+      {showcase ? <Showcase d={d} /> : horizontal ? <Horizontal d={d} /> : <Vertical d={d} />}
     </div>
   );
 }
