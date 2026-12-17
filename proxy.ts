@@ -5,7 +5,7 @@ import { AI_PATHS, PLANS } from "./lib/plans";
 
 // Open without signing in: the login and sign-up pages, LINE / Google / Facebook sign-in, a staff
 // member's link to attach their account, a player's report link, and the background photos.
-const PUBLIC = [/^\/login/, /^\/api\/login/, /^\/signup/, /^\/api\/signup/, /^\/api\/auth\//, /^\/join\//, /^\/api\/join\//, /^\/api\/bg$/, /^\/r\//, /^\/favicon/];
+const PUBLIC = [/^\/login/, /^\/api\/login/, /^\/signup/, /^\/api\/signup/, /^\/api\/auth\//, /^\/join\//, /^\/api\/join\//, /^\/api\/bg$/, /^\/r\//, /^\/privacy/, /^\/terms/, /^\/favicon/];
 const PLATFORM = [/^\/platform/, /^\/api\/platform/];
 
 // Pass the request on, telling the server who is logged in and their shop (never trusting headers the browser sent).

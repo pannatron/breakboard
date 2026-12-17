@@ -15,7 +15,7 @@ const LINKS = [
 export function Nav({ lang = "th" }: { lang?: Lang }) {
   const path = usePathname();
   // Customer links and the login page get the same header, without the shop menu.
-  const bare = path.startsWith("/r/") || path.startsWith("/login") || path.startsWith("/signup") || path.startsWith("/join/");
+  const bare = path.startsWith("/r/") || path.startsWith("/login") || path.startsWith("/signup") || path.startsWith("/join/") || path.startsWith("/privacy") || path.startsWith("/terms");
   const active = (href: string) => (href === "/" ? path === "/" || path.startsWith("/boards") : path.startsWith(href));
   return (
     <header className="no-print sticky top-0 z-30">

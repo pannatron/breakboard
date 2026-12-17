@@ -33,6 +33,16 @@ function Signup() {
       {sp.get("error") && <p className="text-sm text-hit">{sp.get("error")}</p>}
       {d && d.providers.length === 0 && <p className="text-sm text-hit">ยังไม่ได้เปิดการสมัครด้วย LINE / Google / Facebook</p>}
       {d && <SocialButtons providers={d.providers} mode="signup" verb="สมัครด้วย" />}
+      <p className="text-center text-xs text-muted">
+        การสมัครถือว่ายอมรับ{" "}
+        <a href="/terms" className="underline">
+          ข้อตกลงการใช้งาน
+        </a>{" "}
+        และ{" "}
+        <a href="/privacy" className="underline">
+          นโยบายความเป็นส่วนตัว
+        </a>
+      </p>
       <p className="text-center text-sm text-muted">
         มีร้านแล้ว?{" "}
         <Link href="/login" className="text-gold underline">
