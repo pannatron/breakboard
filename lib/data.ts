@@ -1164,3 +1164,60 @@ export async function renumberPrizes(boardId: number, numbers: Record<string, nu
   for (const [pid, n] of Object.entries(numbers)) await q(`UPDATE prizes SET number=$1 WHERE id=$2`, [n, Number(pid)]);
   await audit("prize.renumber", `สุ่มเลขรางวัลใหม่ทั้งกระดาน "${board.name}"`, { boardId, detail: numbers });
 }
+
+// Move one SP, never rename or merge a player. Draw IDs preserve opening-promo order.
+export async function reassignDraw(id: number, input: {
+  boardId: number; turnId: number; playerId: number; current: string; name: string;
+  slot: number | null; number: number | null; last: boolean;
+}) {
+  if (!Number.isInteger(input.boardId) || typeof input.name !== "string" || !input.name.trim())
+    throw new AppError("กรุณาระบุชื่อและกระดาน");
+  const { board, turns, draws } = await loadBoard(input.boardId);
+  const stale = new AppError("ข้อมูลซองเปลี่ยนแล้ว กรุณารีเฟรชและตรวจสอบอีกครั้ง", 409);
+  const t = turns.find(x => x.id === input.turnId && !x.voided);
+  const group = draws.filter(x => !x.voided && x.turn_id === input.turnId);
+  const envelopes = group.filter(x => x.kind === "draw");
+  const d = envelopes.find(x => x.id === id);
+  if (!t || !d || t.player_name !== input.current || t.player_id !== input.playerId ||
+      group.some(x => x.player_id !== t.player_id) || envelopes.length !== t.sp_count ||
+      d.slot_no !== input.slot || d.number !== input.number) throw stale;
+
+  const last = envelopes.at(-1)?.id === id && group.some(x => x.kind === "last_one");
+  if (last !== input.last) throw stale;
+  const extras = group.filter(x => x.kind === "bonus" && x.number === d.number);
+  if (extras.length && envelopes.some(x => x.id !== id && x.number === d.number))
+    throw new AppError("เลขซ้ำในชุดเดียวกัน แยกรางวัลของซองนี้ไม่ได้");
+  const ids = [id, ...extras.map(x => x.id)];
+  if (last) ids.push(...group.filter(x => x.kind === "last_one").map(x => x.id));
+  const target = await findOrCreatePlayer({ name: input.name }, board.owner || "admin");
+  if (target.id === t.player_id) throw new AppError("เป็นบัญชีเดิม กรุณาระบุชื่ออื่น");
+
+  // Lock the original purchase and split it only when other envelopes remain.
+  const moved = await q1(
+    `WITH src AS (
+       SELECT t.* FROM turns t JOIN draws d ON d.turn_id=t.id JOIN players p ON p.id=t.player_id
+       WHERE t.id=$1 AND t.board_id=$2 AND t.player_id=$3 AND t.sp_count=$4 AND NOT t.voided
+         AND d.id=$5 AND d.player_id=$3 AND NOT d.voided AND p.name=$6
+         AND d.slot_no IS NOT DISTINCT FROM $7::int AND d.number IS NOT DISTINCT FROM $8::int
+       FOR UPDATE OF t,d
+     ), split AS (
+       INSERT INTO turns(board_id,player_id,sp_count,list_amount,charged_amount,created_at)
+       SELECT board_id,$9,1,list_amount/sp_count,list_amount/sp_count,created_at FROM src WHERE sp_count>1
+       RETURNING id
+     ), original AS (
+       UPDATE turns t SET player_id=CASE WHEN s.sp_count=1 THEN $9 ELSE s.player_id END,
+         sp_count=GREATEST(1,s.sp_count-1),
+         list_amount=CASE WHEN s.sp_count=1 THEN s.list_amount ELSE s.list_amount-s.list_amount/s.sp_count END
+       FROM src s WHERE t.id=s.id RETURNING t.id
+     )
+     UPDATE draws d SET player_id=$9, turn_id=COALESCE((SELECT id FROM split),o.id)
+     FROM original o WHERE d.turn_id=o.id AND d.id=ANY($10::int[]) RETURNING d.turn_id`,
+    [t.id, board.id, t.player_id, t.sp_count, id, input.current, d.slot_no, d.number, target.id, ids]
+  );
+  if (!moved) throw stale;
+  await audit("draw.reassign", `เปลี่ยนผู้ซื้อซอง #${id}: ${input.current} → ${target.name}`, {
+    boardId: board.id, playerId: target.id, detail: { ids, from: t.player_id, turnId: t.id, toTurn: moved.turn_id },
+  });
+  await Promise.all([t.player_id, target.id].map(player => recomputeCharges(board.id, player)));
+  return { ok: true };
+}

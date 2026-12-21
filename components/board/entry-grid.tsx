@@ -2,7 +2,7 @@
 // Excel-style entry: one row per envelope. Type the player's name and the number, press Enter: saved.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { fmt, fromSlot, perRow, resolutionLabel, type Draw, type Resolution } from "@/lib/calc";
-import { api, renamePlayerFlow } from "@/components/ui";
+import { api } from "@/components/ui";
 import type { BoardData } from "./types";
 
 type Draft = { name: string; number: string };
@@ -408,25 +408,33 @@ export function EntryGrid({
       <button
         type="button"
         className="inline-flex min-h-8 items-center gap-1 rounded text-left font-medium hover:text-gold focus-visible:outline-gold disabled:opacity-60"
-        title="แก้ชื่อลูกค้า"
-        aria-label={`แก้ชื่อลูกค้า ${current}`}
+        title="เปลี่ยนผู้ซื้อเฉพาะซองนี้"
+        aria-label={`เปลี่ยนผู้ซื้อเฉพาะซองนี้ ${current}`}
         disabled={renaming !== null || saving !== null}
         onClick={async () => {
-          setRenaming(draw.player_id);
+          const label = draw.slot_no == null ? `ซองรอคีย์ #${draw.id}` : `${fromSlotText(draw.slot_no, per)} · เลข ${draw.number ?? "–"}`;
+          const name = prompt(`ผู้ซื้อเฉพาะ ${label}`, current)?.trim();
+          if (!name || name === current) return;
+          const last = lastOnes.some(d => d.turn_id === draw.turn_id) &&
+            !live.some(d => d.kind === "draw" && d.turn_id === draw.turn_id && d.id > draw.id);
+          if (!confirm(`ยืนยันเปลี่ยนผู้ซื้อเฉพาะ ${label} จาก “${current}” เป็น “${name}”?\nย้าย 1 ซองพร้อมรางวัล${last ? " รวม LAST ONE" : ""} ไปยังชื่อนี้และคำนวณโปรใหม่\nไม่เปลี่ยนชื่อซองอื่น ไม่รวมบัญชี และไม่ย้ายเงินที่ชำระแล้ว`)) return;
+          setRenaming(draw.id);
           try {
-            const result = await renamePlayerFlow(draw.player_id, current);
-            if (!result) return;
-            setQuick(q => q.name.trim() === current ? { name: result.name } : q);
-            setLastName(n => n === current ? result.name : n);
-            setQuickMsg({ text: `${current} → ${result.name}`, bad: false });
+            await api(`/api/draws/${draw.id}/player`, {
+              method: "PATCH",
+              json: { name, current, boardId: board.id, turnId: draw.turn_id, playerId: draw.player_id, slot: draw.slot_no, number: draw.number, last },
+            });
+            setQuickMsg({ text: `${label} · ${current} → ${name}`, bad: false });
             await reload();
+          } catch (e) {
+            alert((e as Error).message);
           } finally {
             setRenaming(null);
           }
         }}
       >
         {current}
-        <span aria-hidden="true" className="text-gold">{renaming === draw.player_id ? "…" : "✎"}</span>
+        <span aria-hidden="true" className="text-gold">{renaming === draw.id ? "…" : "✎"}</span>
       </button>
     );
   };
@@ -796,7 +804,7 @@ export function EntryGrid({
             {lastOnes.map((lastOne) => (
               <tr key={lastOne.id} className="border-t border-gold/50 bg-gold/10">
                 <td className="px-2 py-2 text-xs font-bold text-gold">LAST ONE</td>
-                <td className="px-2 py-2">{playerButton(lastOne)}</td>
+                <td className="px-2 py-2">{nameByTurn.get(lastOne.turn_id)}</td>
                 <td></td>
                 <td className="px-2 py-2 text-xs">
                   {prizeById.get(lastOne.prize_id!)?.name} <span className="num text-gold">{fmt(prizeById.get(lastOne.prize_id!)?.value)}</span>
