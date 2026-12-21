@@ -2,7 +2,7 @@
 // Excel-style entry: one row per envelope. Type the player's name and the number, press Enter: saved.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { fmt, fromSlot, perRow, resolutionLabel, type Draw, type Resolution } from "@/lib/calc";
-import { api } from "@/components/ui";
+import { api, renamePlayerFlow } from "@/components/ui";
 import type { BoardData } from "./types";
 
 type Draft = { name: string; number: string };
@@ -399,6 +399,38 @@ export function EntryGrid({
     reload();
   };
 
+  const [renaming, setRenaming] = useState<number | null>(null);
+
+  const playerButton = (draw: Draw) => {
+    const current = nameByTurn.get(draw.turn_id);
+    if (!current) return "–";
+    return (
+      <button
+        type="button"
+        className="inline-flex min-h-8 items-center gap-1 rounded text-left font-medium hover:text-gold focus-visible:outline-gold disabled:opacity-60"
+        title="แก้ชื่อลูกค้า"
+        aria-label={`แก้ชื่อลูกค้า ${current}`}
+        disabled={renaming !== null || saving !== null}
+        onClick={async () => {
+          setRenaming(draw.player_id);
+          try {
+            const result = await renamePlayerFlow(draw.player_id, current);
+            if (!result) return;
+            setQuick(q => q.name.trim() === current ? { name: result.name } : q);
+            setLastName(n => n === current ? result.name : n);
+            setQuickMsg({ text: `${current} → ${result.name}`, bad: false });
+            await reload();
+          } finally {
+            setRenaming(null);
+          }
+        }}
+      >
+        {current}
+        <span aria-hidden="true" className="text-gold">{renaming === draw.player_id ? "…" : "✎"}</span>
+      </button>
+    );
+  };
+
   const resolutionSelect = (d: Draw) => {
     const hit = d.prize_id != null;
     return (
@@ -562,7 +594,7 @@ export function EntryGrid({
               </div>
             ))}
             <div className="flex justify-end">
-              <button className="btn-gold" disabled={saving !== null}>
+              <button className="btn-gold" disabled={saving !== null || renaming !== null}>
                 {lines.length > 1 ? `บันทึกทั้ง ${lines.length} SP ↵` : "บันทึก ↵"}
               </button>
             </div>
@@ -611,7 +643,7 @@ export function EntryGrid({
                 {k}
               </button>
             ))}
-            <button type="button" className="btn-ghost border-gold/60 text-gold" disabled={saving !== null} onClick={buy}>
+            <button type="button" className="btn-ghost border-gold/60 text-gold" disabled={saving !== null || renaming !== null} onClick={buy}>
               บันทึกยอดซื้อ
             </button>
           </div>
@@ -678,7 +710,7 @@ export function EntryGrid({
                         {box("env", "ซอง", "w-12")}
                       </div>
                     </td>
-                    <td className="px-2 py-1.5">{nameByTurn.get(d.turn_id)}</td>
+                    <td className="px-2 py-1.5">{playerButton(d)}</td>
                     <td className="px-2 py-1.5">{box("number", "เลข", "w-14")}</td>
                     <td className="px-2 py-1.5 text-xs" colSpan={2}>
                       <div className="flex items-center gap-2">
@@ -705,7 +737,7 @@ export function EntryGrid({
                   <td className="num whitespace-nowrap px-2 py-1.5 text-xs">
                     แถว {row} ซอง {env}
                   </td>
-                  <td className="px-2 py-1.5">{nameByTurn.get(d.turn_id)}</td>
+                  <td className="px-2 py-1.5">{playerButton(d)}</td>
                   <td className={`num px-2 py-1.5 font-semibold ${prize ? "text-hit" : ""}`}>
                     {d.number != null ? (
                       d.number
@@ -764,7 +796,7 @@ export function EntryGrid({
             {lastOnes.map((lastOne) => (
               <tr key={lastOne.id} className="border-t border-gold/50 bg-gold/10">
                 <td className="px-2 py-2 text-xs font-bold text-gold">LAST ONE</td>
-                <td className="px-2 py-2">{nameByTurn.get(lastOne.turn_id)}</td>
+                <td className="px-2 py-2">{playerButton(lastOne)}</td>
                 <td></td>
                 <td className="px-2 py-2 text-xs">
                   {prizeById.get(lastOne.prize_id!)?.name} <span className="num text-gold">{fmt(prizeById.get(lastOne.prize_id!)?.value)}</span>

@@ -169,7 +169,10 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
             setData(d);
             loadPlayers();
           }}
-          reload={load}
+          reload={async () => {
+            loadPlayers();
+            await load();
+          }}
         />
 
         <div className="space-y-5">

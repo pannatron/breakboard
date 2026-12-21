@@ -166,7 +166,7 @@ export function BalanceBadge({ owed, size = "md" }: { owed: number; size?: "sm" 
  * customer (the typo created a second one), offer to merge the two. Returns null if cancelled.
  */
 export async function renamePlayerFlow(id: number, current: string): Promise<{ id: number; name: string; merged: boolean } | null> {
-  const next = prompt("แก้ชื่อลูกค้าเป็น", current);
+  const next = prompt("แก้ชื่อลูกค้าทุกกระดานของร้านนี้เป็น", current);
   if (next === null || !next.trim() || next.trim() === current) return null;
   try {
     const r = await api<{ id: number; name: string; merged: boolean; conflict?: { id: number; name: string } }>(`/api/players/${id}`, {
