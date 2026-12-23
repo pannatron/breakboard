@@ -92,9 +92,26 @@ export type BoardInput = {
   prizes: { number: number | null; name: string; value: number; is_last_one: boolean }[];
 };
 
+/**
+ * A bundle (e.g. 3 SP DEAL 105,000) is the price of all its SP together. A price far below that,
+ * like "PROMO 10 SP ONLY 33,900", is a per-SP price for the board's first SP: that belongs in the
+ * opening promo, and as a bundle it would sell 10 SP for 33,900.
+ */
+export function validatePromos(promos: Promo[] | undefined, pricePerSp: number) {
+  for (const p of promos || []) {
+    if (!(p.sp > 1 && p.price > 0)) continue;
+    if (pricePerSp > 0 && p.price < p.sp * pricePerSp * 0.5)
+      throw new AppError(
+        `โปร "${p.label || `${p.sp} SP`}" ราคา ${p.price.toLocaleString()} ถูกเกินไปสำหรับ ${p.sp} SP (ปกติ ${(p.sp * pricePerSp).toLocaleString()}) ` +
+          `ถ้าเป็นราคาต่อ SP ของ ${p.sp} SP แรก ให้ใส่ในช่อง "โปรเปิดกระดาน" แทน`
+      );
+  }
+}
+
 export function validateBoardInput(b: BoardInput) {
   if (!b.name?.trim()) throw new AppError("กรุณาใส่ชื่อกระดาน");
   if (!(b.price_per_sp > 0)) throw new AppError("ราคาต่อ SP ต้องมากกว่า 0");
+  validatePromos(b.promos, b.price_per_sp);
   if (!(b.total_sp > 0 && b.total_sp <= 2000)) throw new AppError("จำนวน SP ต้องอยู่ระหว่าง 1-2000");
   for (const p of b.prizes) {
     // The card's name is optional (the shop may only have its picture): it gets a plain name instead.
@@ -120,8 +137,8 @@ export async function createBoard(b: BoardInput) {
   await checkBoardLimit();
   const owner = (await scope()).me;
   const row = await q1(
-    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status, owner)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12) RETURNING id`,
+    `INSERT INTO boards(name, price_per_sp, total_sp, buyback_amount, sellback_pct, base_card_cost, promos, notes, source, slots_per_row, status, owner, early_sp, early_price, early_stack)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12,$13,$14,$15) RETURNING id`,
     [
       b.name.trim(),
       Math.round(b.price_per_sp),
@@ -135,6 +152,9 @@ export async function createBoard(b: BoardInput) {
       Math.max(1, Math.round(b.slots_per_row || 10)),
       b.status === "draft" ? "draft" : "open",
       owner,
+      Math.max(0, Math.round(b.early_sp || 0)),
+      Math.max(0, Math.round(b.early_price || 0)),
+      !!b.early_stack,
     ]
   );
   const id = row!.id as number;
@@ -201,7 +221,12 @@ export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardI
   if (patch.early_stack != null) set("early_stack", !!patch.early_stack);
   if (patch.sellback_pct != null) set("sellback_pct", Math.round(patch.sellback_pct));
   if (patch.base_card_cost != null) set("base_card_cost", Math.round(patch.base_card_cost));
+  if (patch.promos != null || patch.price_per_sp != null)
+    validatePromos(patch.promos ?? board.promos, patch.price_per_sp ?? board.price_per_sp);
   if (patch.promos != null) set("promos", JSON.stringify(patch.promos), "::jsonb");
+  // A new price or deal changes what every round costs: re-price the board, keeping manual discounts.
+  // Saving the price settings always re-prices, so a board priced wrong earlier is fixed by saving it again.
+  const priceChanged = patch.price_per_sp != null || patch.promos != null;
   if (patch.notes !== undefined) set("notes", patch.notes);
   if (patch.status) {
     if (patch.status === "open" && board.status === "closed") await checkBoardLimit();
@@ -212,7 +237,7 @@ export async function updateBoardSettings(id: number, patch: Partial<Omit<BoardI
   vals.push(id);
   await q(`UPDATE boards SET ${fields.join(", ")} WHERE id=$${vals.length}`, vals);
   // The opening promo can be set on a board that is already running: re-price everyone on it.
-  if (earlyChanged) await recomputeBoard(id);
+  if (earlyChanged || priceChanged) await recomputeBoard(id);
   await audit(
     patch.status ? `board.${patch.status === "closed" ? "close" : board.status === "draft" ? "launch" : "reopen"}` : "board.update",
     patch.status
@@ -568,9 +593,11 @@ export async function recomputeCharges(boardId: number, playerId: number) {
   for (const t of turns) {
     const tp = turnPrice(board, cum, t.sp_count, early.get(t.id) || 0);
     // A manual discount (ส่วนลดพิเศษ) stays on its turn when the deal price is recomputed.
-    const charged = Math.max(0, tp.best - (t.discount || 0));
-    if (charged !== t.charged_amount || tp.label !== t.promo_label)
-      await q(`UPDATE turns SET charged_amount=$1, promo_label=$2 WHERE id=$3`, [charged, tp.label, t.id]);
+    // A discount can only lower a round's price, never raise it, and never past zero.
+    const discount = Math.min(tp.best, Math.max(0, t.discount || 0));
+    const charged = tp.best - discount;
+    if (charged !== t.charged_amount || tp.label !== t.promo_label || discount !== (t.discount || 0))
+      await q(`UPDATE turns SET charged_amount=$1, promo_label=$2, discount=$3 WHERE id=$4`, [charged, tp.label, discount, t.id]);
     cum += t.sp_count;
   }
 }

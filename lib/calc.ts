@@ -438,7 +438,8 @@ export function turnPrice(
 ) {
   const before = priceFor(prevSp, b.price_per_sp, b.promos || []);
   const after = priceFor(prevSp + n, b.price_per_sp, b.promos || []);
-  let best = after.best - before.best;
+  // Never below zero: a badly set bundle can make a bigger running total cheaper than a smaller one.
+  let best = Math.max(0, after.best - before.best);
   let label = after.label;
   const cut = b.price_per_sp - (b.early_price || 0);
   if (earlyN > 0 && b.early_sp && b.early_price && cut > 0) {

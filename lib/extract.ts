@@ -10,7 +10,9 @@ Return ONLY JSON with this shape:
   "price_per_sp": number,         // price per SP / slot in THB
   "total_sp": number,             // total SP on the board ("ONLY 100 SP")
   "buyback_amount": number,       // "BUY BACK" amount for non-winning slots, 0 if none
-  "promos": [{"sp": number, "price": number, "label": string}],  // bundle deals e.g. 3 SP DEAL 43,500 (use the discounted price, not the struck-through one)
+  "promos": [{"sp": number, "price": number, "label": string}],  // bundle deals: the price of ALL those SP together, e.g. 3 SP DEAL 43,500 (use the discounted price, not the struck-through one)
+  "early_sp": number,             // opening promo: a cheaper price PER SP for only the first N SP, e.g. "PROMO 10 SP ONLY 33,900" -> early_sp 10, 0 if none
+  "early_price": number,          // that per-SP opening price, e.g. 33900 (NOT a bundle price), 0 if none
   "prizes": [{"number": number|null, "name": string, "value": number, "is_last_one": boolean}],
   "notes": string                 // other rules on the poster, e.g. "Guaranteed PSA 10"
 }
@@ -38,6 +40,8 @@ const JSON_SCHEMA = {
     price_per_sp: { type: "number" },
     total_sp: { type: "number" },
     buyback_amount: { type: "number" },
+    early_sp: { type: "number" },
+    early_price: { type: "number" },
     promos: {
       type: "array",
       items: {
@@ -224,6 +228,20 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
     .map((p: any) => ({ sp: num(p.sp), price: num(p.price), label: p.label ? String(p.label) : `${num(p.sp)} SP DEAL` }))
     .filter((p: { sp: number; price: number }) => p.sp > 1 && p.price > 0);
   if (!num(r.price_per_sp)) warnings.push("ไม่พบราคาต่อ SP");
+  // A "deal" priced like one SP (e.g. "PROMO 10 SP ONLY 33,900") is a per-SP opening price, not a bundle.
+  let earlySp = num(r.early_sp), earlyPrice = num(r.early_price);
+  const pp = num(r.price_per_sp);
+  for (let i = promos.length - 1; i >= 0; i--) {
+    const p = promos[i];
+    if (pp && p.price < p.sp * pp * 0.5) {
+      if (!earlySp && p.price < pp) {
+        earlySp = p.sp;
+        earlyPrice = p.price;
+      }
+      promos.splice(i, 1);
+      warnings.push(`"${p.label}" ${p.price.toLocaleString()} อ่านเป็นโปรเปิดกระดาน ${p.sp} SP แรก ราคา ${p.price.toLocaleString()}/SP กรุณาตรวจสอบ`);
+    }
+  }
   return {
     name: String(r.name || "กระดานใหม่").trim(),
     price_per_sp: num(r.price_per_sp),
@@ -233,6 +251,7 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
     sellback_pct: num(r.sellback_pct) || 70,
     base_card_cost: num(r.base_card_cost),
     promos,
+    ...(earlySp && earlyPrice && earlyPrice < pp ? { early_sp: earlySp, early_price: earlyPrice } : {}),
     notes: r.notes ? String(r.notes) : null,
     prizes,
     warnings,
