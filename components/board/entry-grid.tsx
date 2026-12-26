@@ -210,13 +210,25 @@ export function EntryGrid({
   };
   const placeText = (rowS: string, envS: string) => `${rowS ? `แถว ${rowS} ` : ""}ซอง ${envS}${dir === "r" ? " (นับจากขวา)" : ""}`;
 
-  const setLineCount = (n: number) =>
-    setLines((ls) => {
+  // Keep the typed value separate while a quantity is being replaced.
+  const [qtyDraft, setQtyDraft] = useState<string | null>(null);
+  const qty = qtyDraft ?? String(lines.length);
+  const maxBatch = 2000;
+  const setLineCount = (n: number) => {
+    if (!Number.isInteger(n) || n < 1 || n > maxBatch) return false;
+    if (lines.slice(n).some(l => l.env || l.number)) return false;
+    setQtyDraft(null);
+    setLines(ls => {
       const lastRow = ls[ls.length - 1]?.row || "";
-      return Array.from({ length: Math.max(1, n) }, (_, i) => ls[i] || { row: lastRow, env: "", number: "" });
+      return Array.from({ length: n }, (_, i) => ls[i] || { row: lastRow, env: "", number: "" });
     });
+    return true;
+  };
+  const changeQty = (value: string) => {
+    setQuickMsg(null);
+    if (!setLineCount(Number(value))) setQtyDraft(value);
+  };
 
-  // Enter moves to the next box (row boxes are skipped: they carry over); on the last box it saves.
   const navKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
@@ -256,6 +268,7 @@ export function EntryGrid({
       bad("ใส่ชื่อผู้เล่นก่อน");
       return qName.current?.focus();
     }
+    if (qtyDraft !== null) return;
     const items: { slot: number | null; number: number | null; hit: boolean; place: string; refill: boolean }[] = [];
     const seenS = new Set<number>(), seenN = new Set<number>();
     for (let i = 0; i < lines.length; i++) {
@@ -330,6 +343,8 @@ export function EntryGrid({
       setQuickMsg({ text: "ใส่ชื่อผู้เล่นก่อน", bad: true });
       return qName.current?.focus();
     }
+    if (saving !== null || renaming !== null) return;
+    if (n > maxBatch) return setQuickMsg({ text: `บันทึกได้ครั้งละไม่เกิน ${maxBatch} SP`, bad: true });
     if (!n) return setQuickMsg({ text: "ใส่จำนวนจุ่มที่ซื้อ", bad: true });
     if (!repeat && n > total - soldCount) return setQuickMsg({ text: `กระดานเหลือแค่ ${total - soldCount} ซอง`, bad: true });
     setSaving(-1);
@@ -537,22 +552,31 @@ export function EntryGrid({
               </div>
             </div>
             <div>
-              <span className="label">ซื้อกี่ SP (คีย์ลงทีเดียว)</span>
+              <label className="label" htmlFor="quick-qty">ซื้อกี่ SP (คีย์ลงทีเดียว)</label>
               <div className="flex gap-1">
-                {[1, 3, 5, 10].map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`rounded-lg border px-3 py-2 text-sm font-semibold ${lines.length === k ? "border-gold bg-gold text-ink" : "border-line"}`}
-                    onClick={() => setLineCount(k)}
-                  >
-                    {k}
+                <input
+                  id="quick-qty"
+                  inputMode="numeric"
+                  className="field num w-20 text-center"
+                  value={qty}
+                  onFocus={e => e.currentTarget.select()}
+                  onChange={e => { if (/^\d*$/.test(e.target.value)) changeQty(e.target.value); }}
+                  onKeyDown={e => {
+                    if (e.key === "Enter" && qtyDraft === null) envRefs.current[0]?.focus();
+                    if (e.key === "Escape") setQtyDraft(null);
+                  }}
+                />
+                {[1, 3].map(k => (
+                  <button key={k} type="button" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold"
+                    disabled={Number(qty) + k > maxBatch}
+                    onClick={() => changeQty(String(Number(qty) + k))}>
+                    +{k}
                   </button>
                 ))}
-                <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm" onClick={() => setLineCount(lines.length + 1)}>
-                  +1
-                </button>
               </div>
+              {qtyDraft !== null && <div className="text-xs text-hit" role="alert">
+                {!Number(qty) || Number(qty) > maxBatch ? `กรอกจำนวน 1–${maxBatch} SP` : "มีข้อมูลในบรรทัดที่จะถูกตัด กรุณาลบด้วยปุ่ม ✕ ก่อน"}
+              </div>}
             </div>
           </div>
           <form
@@ -591,7 +615,7 @@ export function EntryGrid({
                   </label>
                 ))}
                 {lines.length > 1 ? (
-                  <button type="button" className="pb-2 text-muted hover:text-hit" title="เอาบรรทัดนี้ออก" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+                  <button type="button" className="pb-2 text-muted hover:text-hit" title="เอาบรรทัดนี้ออก" onClick={() => { setQtyDraft(null); setLines(ls => ls.filter((_, j) => j !== i)); }}>
                     ✕
                   </button>
                 ) : (
@@ -600,7 +624,7 @@ export function EntryGrid({
               </div>
             ))}
             <div className="flex justify-end">
-              <button className="btn-gold" disabled={saving !== null || renaming !== null}>
+              <button className="btn-gold" disabled={saving !== null || renaming !== null || qtyDraft !== null}>
                 {lines.length > 1 ? `บันทึกทั้ง ${lines.length} SP ↵` : "บันทึก ↵"}
               </button>
             </div>
@@ -612,7 +636,7 @@ export function EntryGrid({
               lineHint
             ) : (
               <span className="text-muted">
-                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ใส่เลขอย่างเดียวได้ หรือใส่ซองที่แล้วคีย์เลขทีหลัง · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
+                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ใส่เลขอย่างเดียวได้ หรือใส่ซองที่แล้วคีย์เลขทีหลัง · ซื้อหลาย SP กรอกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
               </span>
             )}
           </div>
@@ -623,10 +647,12 @@ export function EntryGrid({
               inputMode="numeric"
               className="field num w-20 text-center"
               placeholder="3"
+              aria-label="จำนวนจุ่มที่ซื้อไว้ก่อน"
+              onFocus={e => e.currentTarget.select()}
               value={buyQty}
               onChange={(e) => {
                 setQuickMsg(null);
-                setBuyQty(e.target.value.replace(/\D/g, ""));
+                if (/^\d*$/.test(e.target.value)) setBuyQty(e.target.value);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -636,17 +662,14 @@ export function EntryGrid({
               }}
             />
             <span className="text-sm text-muted">จุ่ม</span>
-            {[3, 5, 10].map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${buyQty === String(k) ? "border-gold bg-gold text-ink" : "border-line"}`}
+            {[1, 3].map(k => (
+              <button key={k} type="button" className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold"
+                disabled={Number(buyQty) + k > maxBatch}
                 onClick={() => {
                   setQuickMsg(null);
-                  setBuyQty(String(k));
-                }}
-              >
-                {k}
+                  setBuyQty(value => String(Number(value) + k));
+                }}>
+                +{k}
               </button>
             ))}
             <button type="button" className="btn-ghost border-gold/60 text-gold" disabled={saving !== null || renaming !== null} onClick={buy}>
@@ -662,8 +685,8 @@ export function EntryGrid({
                   type="button"
                   className="rounded-full border border-gold/60 bg-gold/15 px-2.5 py-1 font-semibold text-gold"
                   onClick={() => {
+                    if (!setLineCount(Math.min(list.length, maxBatch))) return setQuickMsg({ text: "มีข้อมูลในบรรทัดที่จะถูกตัด กรุณาลบด้วยปุ่ม ✕ ก่อน", bad: true });
                     setQuick((q) => ({ ...q, name: n }));
-                    setLineCount(Math.min(list.length, 10));
                     setTimeout(() => envRefs.current[0]?.focus(), 30);
                   }}
                 >
