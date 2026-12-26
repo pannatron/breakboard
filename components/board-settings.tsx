@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Board, Prize, Promo } from "@/lib/calc";
+import type { Board, Prize, Promo, Draw } from "@/lib/calc";
 import { api, ErrorBox } from "./ui";
 
 const n = (v: string) => Number(v.replace(/,/g, "")) || 0;
@@ -12,7 +12,7 @@ export function BoardSettings({
   onSaved,
   reload,
 }: {
-  data: { board: Board; prizes: Prize[] };
+  data: { board: Board; prizes: Prize[]; draws?: Draw[] };
   onClose: () => void;
   onSaved: (d: unknown) => void;
   reload: () => Promise<void>;
@@ -42,10 +42,23 @@ export function BoardSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [confirmed, setConfirmed] = useState("");
+  const corrections = prizes.flatMap(p => {
+    const old = data.prizes.find(x => x.id === p.id);
+    if (!old || !p.number || old.number === p.number) return [];
+    return (data.draws || []).filter(d => !d.voided && d.kind === "draw" && d.number === p.number)
+      .map(d => ({ p, d, old }));
+  });
+  const correction = corrections[0];
+  const key = JSON.stringify([corrections, form.sellback_pct]);
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (correction && (corrections.length !== 1 || confirmed !== key || correction.d.resolution !== "buyback" ||
+          correction.d.prize_id != null || correction.old.value !== correction.p.value || correction.old.name !== correction.p.name ||
+          form.sellback_pct !== b.sellback_pct || removed.length || prizes.some(p => p !== correction.p && JSON.stringify(p) !== JSON.stringify(data.prizes.find(x => x.id === p.id)))))
+        throw new Error("ต้องยืนยันการแก้เลขรางวัลเดียวที่ตรงกับซอง Buyback เพียงซองเดียว โดยไม่เปลี่ยนรางวัลอื่นหรืออัตราขายคืน");
       const d = await api(`/api/boards/${b.id}`, { method: "PATCH", json: form });
       for (const id of removed) await api(`/api/prizes/${id}`, { method: "DELETE" });
       for (const p of prizes) {
@@ -56,7 +69,8 @@ export function BoardSettings({
         }
         const orig = data.prizes.find((x) => x.id === p.id)!;
         if (orig.value !== p.value || orig.name !== p.name || orig.number !== p.number)
-          await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { name: p.name, value: p.value, number: p.number } });
+          await api(`/api/prizes/${p.id}`, { method: "PATCH", json: { name: p.name, value: p.value, number: p.number,
+            correctBuyback: correction && { id: correction.d.id, player: correction.d.player_id, payout: correction.d.payout, from: correction.old.number, pct: b.sellback_pct } } });
       }
       onSaved(d);
       await reload();
@@ -240,6 +254,10 @@ export function BoardSettings({
             + เพิ่มรางวัล
           </button>
         </div>
+        {correction && <label className="block text-gold">
+          <input type="checkbox" checked={confirmed === key} onChange={e => setConfirmed(e.target.checked ? key : "")} />
+          ยืนยันแก้ {correction.p.name} เลข {correction.old.number} → {correction.p.number} ซอง #{correction.d.id} จาก Buyback {correction.d.payout.toLocaleString()} เป็นขายคืน {b.sellback_pct}% ยอด {Math.round(correction.p.value * b.sellback_pct / 100).toLocaleString()} บาท
+        </label>}
         <ErrorBox error={error} />
         <div className="flex flex-wrap justify-between gap-2">
           <div className="flex gap-2">

@@ -290,10 +290,39 @@ export async function deleteBoard(id: number) {
   await audit("board.delete", `ลบกระดาน "${b.name}" (${b.total_sp} SP)`, { detail: { boardId: id, name: b.name } });
 }
 
-export async function updatePrize(prizeId: number, patch: { name?: string; value?: number; number?: number; photo_id?: number | null }) {
+export async function updatePrize(prizeId: number, patch: { correctBuyback?: { id: number; player: number; payout: number; from: number; pct: number }; name?: string; value?: number; number?: number; photo_id?: number | null }) {
   const p = await q1(`SELECT * FROM prizes WHERE id=$1`, [prizeId]);
   if (!p) throw new AppError("ไม่พบรางวัล", 404);
   await ownBoard(p.board_id);
+  const fix = patch.correctBuyback;
+  if (fix) {
+    if (!Number.isInteger(patch.number) || !patch.number || patch.number < 1 || patch.number === p.number ||
+        p.number !== fix.from || p.name !== patch.name || p.value !== patch.value || p.is_last_one ||
+        !Number.isInteger(fix.pct) || fix.pct < 0 || fix.pct > 100) throw new AppError("ข้อมูลรางวัลไม่ตรงกัน");
+    const payout = Math.round(p.value * fix.pct / 100);
+    // Replace one existing buyback and move its prize in the same statement.
+    const result = await q1(
+      `WITH eligible AS (
+        SELECT d.id FROM draws d JOIN boards b ON b.id=d.board_id JOIN prizes p ON p.board_id=b.id
+        WHERE p.id=$1 AND p.number=$2 AND p.value=$3 AND p.name=$4 AND b.status='open'
+          AND b.sellback_pct=$5 AND b.total_sp >= $6 AND d.number=$6 AND d.id=$7
+          AND d.player_id=$8 AND d.payout=$9 AND NOT d.voided AND d.kind='draw'
+          AND d.prize_id IS NULL AND d.resolution='buyback'
+          AND NOT EXISTS (SELECT 1 FROM prizes WHERE board_id=b.id AND number=$6)
+          AND NOT EXISTS (SELECT 1 FROM draws WHERE board_id=b.id AND NOT voided
+            AND (prize_id=p.id OR (number=$6 AND id<>d.id)))
+        FOR UPDATE OF d,p
+      ), moved AS (
+        UPDATE prizes SET number=$6 WHERE id=$1 AND EXISTS (SELECT 1 FROM eligible) RETURNING id
+      ) UPDATE draws SET prize_id=moved.id,resolution='sellback',sellback_pct=$5,payout=$10,goods_value=0
+        FROM moved WHERE draws.id IN (SELECT id FROM eligible) RETURNING draws.id`,
+      [prizeId, p.number, p.value, p.name, fix.pct, patch.number, fix.id, fix.player, fix.payout, payout]
+    );
+    if (!result) throw new AppError("ซองหรือรางวัลเปลี่ยนแล้ว หรือเลขซ้ำ กรุณาตรวจสอบอีกครั้ง", 409);
+    await audit("prize.correct", `แก้ ${p.name} เลข ${p.number} → ${patch.number} จาก Buyback ${fix.payout} เป็นขายคืน ${payout}`,
+      { boardId: p.board_id, playerId: fix.player, detail: { prizeId, fix, number: patch.number, payout } });
+    return;
+  }
   if (patch.photo_id !== undefined) {
     await q(`UPDATE prizes SET photo_id=$1 WHERE id=$2`, [patch.photo_id ? Number(patch.photo_id) : null, prizeId]);
     if (patch.name == null && patch.value == null && patch.number == null) return;
@@ -475,7 +504,7 @@ export async function createTurn(input: TurnInput) {
   const prevSp = live.filter((d) => d.player_id === player.id).length;
   // Opening promo: the board's first early_sp SP (in the order they were sold).
   const earlyN = Math.max(0, Math.min(n, (board.early_sp || 0) - live.length));
-  const tp = turnPrice(board, prevSp, n, earlyN);
+  const tp = turnPrice(board, prevSp, n, earlyN, live.slice(0, board.early_sp || 0).filter(d => d.player_id === player.id).length);
   const price = { list: n * board.price_per_sp, best: tp.best, label: tp.label };
   const charged = input.chargedAmount != null && input.chargedAmount >= 0 ? Math.round(input.chargedAmount) : price.best;
   const turn = await q1(
@@ -589,15 +618,16 @@ export async function recomputeCharges(boardId: number, playerId: number) {
   if (!board) return;
   const turns = await q(`SELECT * FROM turns WHERE board_id=$1 AND player_id=$2 AND NOT voided ORDER BY id`, [boardId, playerId]);
   const early = await earlyByTurn(board);
-  let cum = 0;
+  let cum = 0, previousEarly = 0;
   for (const t of turns) {
-    const tp = turnPrice(board, cum, t.sp_count, early.get(t.id) || 0);
+    const tp = turnPrice(board, cum, t.sp_count, early.get(t.id) || 0, previousEarly);
     // A manual discount (ส่วนลดพิเศษ) stays on its turn when the deal price is recomputed.
     // A discount can only lower a round's price, never raise it, and never past zero.
     const discount = Math.min(tp.best, Math.max(0, t.discount || 0));
     const charged = tp.best - discount;
     if (charged !== t.charged_amount || tp.label !== t.promo_label || discount !== (t.discount || 0))
       await q(`UPDATE turns SET charged_amount=$1, promo_label=$2, discount=$3 WHERE id=$4`, [charged, tp.label, discount, t.id]);
+    previousEarly += early.get(t.id) || 0;
     cum += t.sp_count;
   }
 }
@@ -630,9 +660,10 @@ export async function setDiscount(boardId: number, playerId: number, amount: num
   if (!turns.length) throw new AppError("ผู้เล่นคนนี้ยังไม่ได้จุ่มกระดานนี้");
   const early = await earlyByTurn(board);
   const base = new Map<number, number>();
-  let run = 0;
+  let run = 0, previousEarly = 0;
   for (const t of turns) {
-    base.set(t.id, turnPrice(board, run, t.sp_count, early.get(t.id) || 0).best);
+    base.set(t.id, turnPrice(board, run, t.sp_count, early.get(t.id) || 0, previousEarly).best);
+    previousEarly += early.get(t.id) || 0;
     run += t.sp_count;
   }
   const full = [...base.values()].reduce((a, b) => a + b, 0);
@@ -731,21 +762,27 @@ export async function boardLedger(boardId: number) {
       q(`SELECT id, player_id, sp_count, list_amount FROM turns WHERE board_id=$1 AND NOT voided ORDER BY id`, [boardId]),
       earlyByTurn(board),
     ]);
+    const openingCounts = new Map<number, number>();
     const run = new Map<number, number>();
     for (const t of turnRows) {
       const cum = run.get(t.player_id) || 0;
       const e = early.get(t.id) || 0;
-      const base = turnPrice(board, cum, t.sp_count, e).best;
+      const prior = openingCounts.get(t.player_id) || 0;
+      openingCounts.set(t.player_id, prior + e);
+      const priced = turnPrice(board, cum, t.sp_count, e, prior);
+      const base = priced.best;
       const dealOnly = turnPrice(board, cum, t.sp_count, 0).best;
       const x = breakdown.get(t.player_id) || { dealSaved: 0, earlySaved: 0, earlySp: 0 };
-      if (base < dealOnly) {
-        // Opening promo used. Not stacked: it replaced the deal for this round.
-        if (board.early_stack) {
-          x.dealSaved += t.list_amount - dealOnly;
-          x.earlySaved += dealOnly - base;
-        } else x.earlySaved += t.list_amount - base;
-        x.earlySp += e;
-      } else x.dealSaved += t.list_amount - base;
+      if (!board.early_stack) {
+        x.earlySp = priced.opening;
+        const saved = priced.opening * (board.price_per_sp - (board.early_price || 0));
+        x.dealSaved += t.list_amount - base - (saved - x.earlySaved);
+        x.earlySaved = saved;
+      } else {
+        x.dealSaved += t.list_amount - dealOnly;
+        x.earlySaved += dealOnly - base;
+        if (base < dealOnly) x.earlySp += e;
+      }
       breakdown.set(t.player_id, x);
       run.set(t.player_id, cum + t.sp_count);
     }

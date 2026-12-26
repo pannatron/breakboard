@@ -96,15 +96,17 @@ export const pct = (n: number | null | undefined, digits = 0) =>
   n == null || !Number.isFinite(n) ? "-" : `${(n * 100).toFixed(digits)}%`;
 
 /** Cheapest way to charge exactly n SP using single price + promo bundles. */
-export function priceFor(n: number, pricePerSp: number, promos: Promo[]) {
+export function priceFor(n: number, pricePerSp: number, promos: Promo[], earlyCount = 0, earlyPrice = 0) {
   const list = n * pricePerSp;
   const bundles = promos.filter((p) => p.sp > 1 && p.price > 0);
   const cost: number[] = Array(n + 1).fill(Infinity);
   const pick: (number | null)[] = Array(n + 1).fill(null);
   cost[0] = 0;
   for (let i = 1; i <= n; i++) {
-    if (cost[i - 1] + pricePerSp < cost[i]) {
-      cost[i] = cost[i - 1] + pricePerSp;
+    // Singles can be placed before bundles, so each opening SP is discounted at most once.
+    const single = i <= earlyCount && earlyPrice > 0 ? Math.min(pricePerSp, earlyPrice) : pricePerSp;
+    if (cost[i - 1] + single < cost[i]) {
+      cost[i] = cost[i - 1] + single;
       pick[i] = -1;
     }
     bundles.forEach((b, bi) => {
@@ -115,11 +117,13 @@ export function priceFor(n: number, pricePerSp: number, promos: Promo[]) {
     });
   }
   const used = new Map<number, number>();
+  let opening = 0;
   let singles = 0;
   for (let i = n; i > 0; ) {
     const p = pick[i];
     if (p === -1 || p == null) {
-      singles++;
+      if (i <= earlyCount && earlyPrice > 0 && earlyPrice < pricePerSp) opening++;
+      else singles++;
       i -= 1;
     } else {
       used.set(p, (used.get(p) || 0) + 1);
@@ -133,6 +137,7 @@ export function priceFor(n: number, pricePerSp: number, promos: Promo[]) {
   });
   if (singles && parts.length) parts.push(`เดี่ยว ×${singles}`);
   return {
+    opening,
     list,
     best: n === 0 ? 0 : cost[n],
     saved: list - (n === 0 ? 0 : cost[n]),
@@ -434,23 +439,22 @@ export function turnPrice(
   b: Pick<Board, "price_per_sp" | "promos" | "early_sp" | "early_price" | "early_stack">,
   prevSp: number,
   n: number,
-  earlyN: number
+  earlyN: number,
+  previousEarly = 0
 ) {
-  const before = priceFor(prevSp, b.price_per_sp, b.promos || []);
-  const after = priceFor(prevSp + n, b.price_per_sp, b.promos || []);
+  const rate = b.early_stack || !b.early_sp ? 0 : b.early_price || 0;
+  const before = priceFor(prevSp, b.price_per_sp, b.promos || [], previousEarly, rate);
+  const after = priceFor(prevSp + n, b.price_per_sp, b.promos || [], previousEarly + earlyN, rate);
   // Never below zero: a badly set bundle can make a bigger running total cheaper than a smaller one.
   let best = Math.max(0, after.best - before.best);
   let label = after.label;
   const cut = b.price_per_sp - (b.early_price || 0);
   if (earlyN > 0 && b.early_sp && b.early_price && cut > 0) {
-    const early = b.early_stack ? best - earlyN * cut : Math.min(best, earlyN * b.early_price + (n - earlyN) * b.price_per_sp);
-    if (early < best) {
-      best = Math.max(0, early);
-      const tag = `${b.early_sp} SP แรก ×${earlyN}`;
-      label = label && b.early_stack ? `${label} + ${tag}` : tag;
-    }
+    if (b.early_stack) best = Math.max(0, best - earlyN * cut);
+    const used = b.early_stack ? earlyN : after.opening - before.opening;
+    if (used > 0) label = [label, `${b.early_sp} SP แรก ×${used}`].filter(Boolean).join(" + ");
   }
-  return { best, label };
+  return { best, label, opening: after.opening };
 }
 
 /** One line naming the board's promotions, e.g. "3 SP DEAL 43,500 · 10 SP แรก 12,900/SP". */
