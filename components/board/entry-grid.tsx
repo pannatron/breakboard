@@ -104,7 +104,7 @@ export function EntryGrid({
     setDrafts((d) => ({ ...d, [slot]: { name: d[slot]?.name ?? "", number: d[slot]?.number ?? "", ...patch } }));
 
   const numberError = (v: number) => {
-    if (!v) return null;
+    if (v === 0) return `เลขต้องอยู่ 1-${total}`;
     if (v < 1 || v > total) return `เลขต้องอยู่ 1-${total}`;
     if (!repeat && usedNumbers.has(v)) {
       const d = live.find((x) => x.number === v);
@@ -256,30 +256,30 @@ export function EntryGrid({
       bad("ใส่ชื่อผู้เล่นก่อน");
       return qName.current?.focus();
     }
-    const items: { slot: number; number: number | null; hit: boolean; place: string; refill: boolean }[] = [];
+    const items: { slot: number | null; number: number | null; hit: boolean; place: string; refill: boolean }[] = [];
     const seenS = new Set<number>(), seenN = new Set<number>();
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
       const tag = lines.length > 1 ? `บรรทัด ${i + 1}: ` : "";
-      // The number is optional: leave it empty and it can be keyed in later (or never).
-      if (!l.env) {
+      if (!l.env && !l.number) {
         envRefs.current[i]?.focus();
-        return bad(`${tag}กรอกซองที่${lines.length > 1 ? " (หรือกด ✕ เอาบรรทัดออก)" : ""}`);
+        return bad(tag + "ใส่ซองที่หรือเลขที่ได้");
       }
-      const { slot, err } = toSlot(l.row, l.env);
-      if (err || !slot) return bad(tag + err);
-      const number = Number(l.number) || null;
+      const at = l.env ? toSlot(l.row, l.env) : {};
+      if (at.err) return bad(tag + at.err);
+      const slot = at.slot ?? null;
+      const number = l.number ? Number(l.number) : null;
       const nErr = number == null ? null : numberError(number);
       if (nErr) return bad(tag + nErr);
       if (!repeat) {
-        if (bySlot.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`);
-        if (seenS.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} ซ้ำกับบรรทัดอื่น`);
+        if (slot != null && bySlot.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} เปิดไปแล้ว (${nameByTurn.get(bySlot.get(slot)!.turn_id)})`);
+        if (slot != null && seenS.has(slot)) return bad(`${tag}${placeText(l.row, l.env)} ซ้ำกับบรรทัดอื่น`);
         if (number != null && seenN.has(number)) return bad(`${tag}เลข ${number} ซ้ำกับบรรทัดอื่น`);
       }
-      const refill = bySlot.has(slot) || (number != null && (usedNumbers.has(number) || seenN.has(number))) || seenS.has(slot);
-      seenS.add(slot);
+      const refill = (slot != null && (bySlot.has(slot) || seenS.has(slot))) || (number != null && (usedNumbers.has(number) || seenN.has(number)));
+      if (slot != null) seenS.add(slot);
       if (number != null) seenN.add(number);
-      items.push({ slot, number, hit: number != null && prizeByNumber.has(number), place: placeText(l.row, l.env), refill });
+      items.push({ slot, number, hit: number != null && prizeByNumber.has(number), place: slot == null ? "" : placeText(l.row, l.env), refill });
     }
     setSaving(-2);
     try {
@@ -351,15 +351,13 @@ export function EntryGrid({
 
   const fillRow = async (d: Draw) => {
     const f = fill[d.id] || { row: "", env: "", number: "" };
-    const number = Number(f.number) || null;
-    const hasSlot = d.slot_no != null;
-    if (!f.env && !hasSlot) return setErrors((x) => ({ ...x, [-d.id]: "ใส่ซองที่" }));
-    if (!f.env && number == null) return setErrors((x) => ({ ...x, [-d.id]: "ใส่เลข" }));
-    const at = f.env ? toSlot(f.row, f.env) : { slot: d.slot_no!, err: undefined };
-    const slot = at.slot || 0;
+    const number = f.number ? Number(f.number) : null;
+    if (!f.env && number == null) return setErrors((x) => ({ ...x, [-d.id]: d.slot_no == null ? "ใส่ซองที่หรือเลขที่ได้" : "ใส่เลข" }));
+    const at = f.env ? toSlot(f.row, f.env) : { slot: d.slot_no, err: undefined };
+    const slot = at.slot ?? null;
     const err = at.err
       ? at.err
-      : !repeat && slot !== d.slot_no && bySlot.has(slot)
+      : !repeat && slot != null && slot !== d.slot_no && bySlot.has(slot)
           ? `${fromSlotText(slot, per)} เปิดไปแล้ว`
           : number == null
             ? null
@@ -393,7 +391,7 @@ export function EntryGrid({
   const remove = async (d: Draw) => {
     const t = turns.find((x) => x.id === d.turn_id);
     const many = (t?.sp_count || 1) > 1;
-    if (!confirm(`ลบ ${d.number == null ? "ซองที่รอคีย์เลข" : `${fromSlotText(d.slot_no!, per)} → เลข ${d.number}`} ของ ${nameByTurn.get(d.turn_id)}?${many ? `\n(รายการนี้บันทึกพร้อมกัน ${t!.sp_count} ซอง จะถูกลบทั้งชุด)` : ""}`))
+    if (!confirm(`ลบ ${d.number == null ? "ซองที่รอคีย์เลข" : `${fromSlotText(d.slot_no, per)} → เลข ${d.number}`} ของ ${nameByTurn.get(d.turn_id)}?${many ? `\n(รายการนี้บันทึกพร้อมกัน ${t!.sp_count} ซอง จะถูกลบทั้งชุด)` : ""}`))
       return;
     await api(`/api/turns/${d.turn_id}/void`, { method: "POST", json: { reason: "ลบจากตาราง" } }).catch((e) => alert(e.message));
     reload();
@@ -412,7 +410,7 @@ export function EntryGrid({
         aria-label={`เปลี่ยนผู้ซื้อเฉพาะซองนี้ ${current}`}
         disabled={renaming !== null || saving !== null}
         onClick={async () => {
-          const label = draw.slot_no == null ? `ซองรอคีย์ #${draw.id}` : `${fromSlotText(draw.slot_no, per)} · เลข ${draw.number ?? "–"}`;
+          const label = draw.slot_no == null && draw.number == null ? `ซองรอคีย์ #${draw.id}` : `${fromSlotText(draw.slot_no, per)} · เลข ${draw.number ?? "–"}`;
           const name = prompt(`ผู้ซื้อเฉพาะ ${label}`, current)?.trim();
           if (!name || name === current) return;
           const last = lastOnes.some(d => d.turn_id === draw.turn_id) &&
@@ -570,7 +568,7 @@ export function EntryGrid({
                 {(
                   [
                     ["row", maxRowCount > 1 ? "แถว (เว้นได้)" : "แถว (ไม่ต้องใส่)", maxRowCount > 1 ? "1" : "-"],
-                    ["env", dir === "r" ? "ซองที่ (นับจากขวา)" : "ซองที่", "5"],
+                    ["env", dir === "r" ? "ซองที่ (นับจากขวา · เว้นได้)" : "ซองที่ (เว้นได้)", "5"],
                     ["number", "ได้เลข (เว้นได้)", "91"],
                   ] as const
                 ).map(([k, label, ph]) => (
@@ -614,7 +612,7 @@ export function EntryGrid({
               lineHint
             ) : (
               <span className="text-muted">
-                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ช่องเลขเว้นว่างได้ = ไม่โดน ถ้าโดนรางวัลใส่เลขไว้ หรือใส่ทีหลังในตารางด้านล่าง · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
+                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ใส่เลขอย่างเดียวได้ หรือใส่ซองที่แล้วคีย์เลขทีหลัง · ซื้อหลาย SP กดเลือกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
               </span>
             )}
           </div>
@@ -715,7 +713,7 @@ export function EntryGrid({
                     <td className="px-2 py-1.5" colSpan={1}>
                       <div className="flex items-center gap-1">
                         {maxRowCount > 1 && box("row", "แถว", "w-12")}
-                        {box("env", "ซอง", "w-12")}
+                        {box("env", "ซอง (เว้นได้)", "w-24")}
                       </div>
                     </td>
                     <td className="px-2 py-1.5">{playerButton(d)}</td>
@@ -725,7 +723,7 @@ export function EntryGrid({
                         <button className="btn-gold px-2 py-1 text-xs" onClick={() => fillRow(d)}>
                           บันทึกเลข
                         </button>
-                        <span className={errors[-d.id] ? "text-hit" : "font-semibold text-gold"}>{errors[-d.id] || "ซื้อแล้ว · รอคีย์ซอง"}</span>
+                        <span className={errors[-d.id] ? "text-hit" : "font-semibold text-gold"}>{errors[-d.id] || "ซื้อแล้ว · รอคีย์เลข"}</span>
                       </div>
                     </td>
                     <td className="px-1">
@@ -737,13 +735,12 @@ export function EntryGrid({
                 );
               }
               const prize = d.prize_id ? prizeById.get(d.prize_id) : null;
-              const { row, env } = fromSlot(d.slot_no!, per);
               const extras = prize ? bonusByHit.get(`${d.turn_id}:${d.number}`) || [] : [];
               return (
                 <Fragment key={d.id}>
                 <tr className={`border-t border-line/60 ${prize ? "bg-hit/10" : ""}`}>
                   <td className="num whitespace-nowrap px-2 py-1.5 text-xs">
-                    แถว {row} ซอง {env}
+                    {fromSlotText(d.slot_no, per)}
                   </td>
                   <td className="px-2 py-1.5">{playerButton(d)}</td>
                   <td className={`num px-2 py-1.5 font-semibold ${prize ? "text-hit" : ""}`}>
@@ -827,7 +824,8 @@ export function EntryGrid({
   );
 }
 
-const fromSlotText = (slot: number, per: number) => {
+const fromSlotText = (slot: number | null, per: number) => {
+  if (slot == null) return "ไม่ระบุซอง";
   const { row, env } = fromSlot(slot, per);
   return `แถว ${row} ซอง ${env}`;
 };

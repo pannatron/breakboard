@@ -481,21 +481,21 @@ export async function createTurn(input: TurnInput) {
   input.draws.forEach((d, i) => {
     if (d.slotNo == null && d.number == null) return; // pending: keyed in later
     const row = `รายการที่ ${i + 1}`;
-    // The envelope is needed; the number is optional (no number = keyed in later, or never).
+    // A number can be recorded without an envelope position.
     for (const [label, v] of [
       ["ตำแหน่งซอง", d.slotNo],
       ["เลข", d.number],
     ] as const) {
-      if (label === "เลข" && v == null) continue;
+      if (v == null) continue;
       if (v == null || !Number.isInteger(v) || v < 1 || v > board.total_sp)
         throw new AppError(`${row}: ${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
     }
-    const slotNo = d.slotNo!, number = d.number;
+    const slotNo = d.slotNo, number = d.number;
     if (!board.allow_repeat) {
-      if (usedSlots.has(slotNo) || seenSlots.has(slotNo)) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+      if (slotNo != null && (usedSlots.has(slotNo) || seenSlots.has(slotNo))) throw new AppError(`${row}: ${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
       if (number != null && (usedNumbers.has(number) || seenNumbers.has(number))) throw new AppError(`${row}: เลข ${number} ออกไปแล้ว`);
     }
-    seenSlots.add(slotNo);
+    if (slotNo != null) seenSlots.add(slotNo);
     if (number != null) seenNumbers.add(number);
   });
 
@@ -518,7 +518,7 @@ export async function createTurn(input: TurnInput) {
     // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
     // [board, turn, player, kind, slot, number, prize, resolution, sellback %, payout, goods]
     const rows: unknown[][] = input.draws.flatMap((d): unknown[][] => {
-      if (d.slotNo == null)
+      if (d.slotNo == null && d.number == null)
         return [[board.id, turnId, player.id, "draw", null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0]];
       if (d.number == null) {
         // Envelope opened, number not recorded: counts as a miss (Buyback/keep). Key the number later if it won.
@@ -849,17 +849,17 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
   const per = perRow(board);
   const slotNo = input.slotNo ?? (d.slot_no as number | null);
   const number = input.number ?? null;
-  if (slotNo == null) throw new AppError("ใส่ซองที่");
+  if (slotNo == null && number == null) throw new AppError("ใส่ซองที่หรือเลขที่ได้");
   for (const [label, v] of [
     ["ตำแหน่งซอง", slotNo],
     ["เลข", number],
   ] as const) {
-    if (label === "เลข" && v == null) continue;
+    if (v == null) continue;
     if (!Number.isInteger(v) || v! < 1 || v! > board.total_sp) throw new AppError(`${label} ต้องเป็นตัวเลข 1-${board.total_sp}`);
   }
   const live = draws.filter((x) => !x.voided && x.kind === "draw" && x.id !== drawId);
   if (!board.allow_repeat) {
-    if (live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
+    if (slotNo != null && live.some((x) => x.slot_no === slotNo)) throw new AppError(`${slotLabel(slotNo, per)} ถูกเปิดไปแล้ว`);
     if (number != null && live.some((x) => x.number === number)) throw new AppError(`เลข ${number} ออกไปแล้ว`);
   }
   if (number == null) {
