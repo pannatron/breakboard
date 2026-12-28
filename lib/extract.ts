@@ -33,9 +33,20 @@ You are given SEVERAL images of the SAME board. Typically one is the promotional
 - Board settings (price per SP, total SP, deals, buyback, LAST ONE) come from the poster.
 - Output each prize card once.`;
 
+const LIST_PROMPT = `
+If a file is the shop's own CARD LIST (a PDF, or a picture of a table), e.g. "LIST CARD GAME POKEMON" with columns No. / Code / Card List / Total / Price / Status / Remark:
+- Its "No." (or "ลำดับ", "#") column is only a row index, NEVER a winning number, and "Code" (P359) is the shop's stock code. When no poster shows the winning numbers, return "number": null for every card.
+- Each row for a single card is one prize: "name" is the Card List text exactly as written (keep the year, the card number such as #013, and Thai words), "value" is its Price.
+- A row whose Remark says LAST ONE is the LAST ONE prize: "is_last_one": true, "number": null.
+- A row for the many non-winning cards (e.g. "PSA10 (เกลือ)", quantity 83) is NOT a prize. Leave it out of "prizes" and return its quantity as "filler_qty" and its Price as "filler_total".
+- Ignore the Total row. The settings are usually written below the table: "MYSTERY PACK 100 SP" -> total_sp 100, "1 SP / 34,900" -> price_per_sp, "3 SP / 100,000" -> promos, "Buy Back -1,000" -> buyback_amount 1000 (always positive).
+- "name" of the board: a short title from the heading, e.g. "Pokemon Oripa 29/12/2026".`;
+
 const JSON_SCHEMA = {
   type: "object",
   properties: {
+    filler_qty: { type: "number" },
+    filler_total: { type: "number" },
     name: { type: "string" },
     price_per_sp: { type: "number" },
     total_sp: { type: "number" },
@@ -132,7 +143,7 @@ export async function extractFromImages(images: { bytes: Buffer; mimeType: strin
   const provider = aiProvider();
   if (!provider) throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ ANTHROPIC_API_KEY ในไฟล์ .env");
   const imgs = images.map((i) => ({ mimeType: i.mimeType, data: i.bytes.toString("base64") }));
-  const prompt = imgs.length > 1 ? PROMPT + MULTI_PROMPT : PROMPT;
+  const prompt = PROMPT + (imgs.length > 1 ? MULTI_PROMPT : "") + LIST_PROMPT;
   let raw: unknown;
   if (provider === "gemini") {
     const { GoogleGenAI } = await import("@google/genai");
@@ -181,10 +192,14 @@ export async function extractFromImages(images: { bytes: Buffer; mimeType: strin
         {
           role: "user",
           content: [
-            ...imgs.map((i) => ({
-              type: "image" as const,
-              source: { type: "base64" as const, media_type: i.mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: i.data },
-            })),
+            ...imgs.map((i) =>
+              i.mimeType === "application/pdf"
+                ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: i.data } }
+                : {
+                    type: "image" as const,
+                    source: { type: "base64" as const, media_type: i.mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: i.data },
+                  }
+            ),
             { type: "text" as const, text: prompt },
           ],
         },
@@ -222,7 +237,7 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
   const noValue = prizes.filter((p: BoardDraft["prizes"][number]) => !p.value);
   if (noValue.length) warnings.push(`มีการ์ด ${noValue.length} ใบที่ยังไม่มีมูลค่า กรุณาใส่เองเพื่อให้ประเมินความเสี่ยงได้แม่น`);
   const noNumber = prizes.filter((p: BoardDraft["prizes"][number]) => !p.is_last_one && p.number == null);
-  if (noNumber.length) warnings.push(`มีการ์ด ${noNumber.length} ใบที่อ่านเลขรางวัลไม่ออก`);
+  if (noNumber.length) warnings.push(`มีการ์ด ${noNumber.length} ใบที่ยังไม่มีเลขรางวัล`);
   const promos = (Array.isArray(r.promos) ? r.promos : [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((p: any) => ({ sp: num(p.sp), price: num(p.price), label: p.label ? String(p.label) : `${num(p.sp)} SP DEAL` }))
@@ -247,9 +262,9 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
     price_per_sp: num(r.price_per_sp),
     total_sp: total,
     slots_per_row: num(r.slots_per_row) || 10,
-    buyback_amount: num(r.buyback_amount),
+    buyback_amount: Math.abs(num(r.buyback_amount)),
     sellback_pct: num(r.sellback_pct) || 70,
-    base_card_cost: num(r.base_card_cost),
+    base_card_cost: num(r.base_card_cost) || (num(r.filler_qty) > 1 ? Math.round(num(r.filler_total) / num(r.filler_qty)) : 0),
     promos,
     ...(earlySp && earlyPrice && earlyPrice < pp ? { early_sp: earlySp, early_price: earlyPrice } : {}),
     notes: r.notes ? String(r.notes) : null,

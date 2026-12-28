@@ -31,7 +31,8 @@ export function EntryGrid({
   const [saving, setSaving] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<number, string>>({});
   const [view, setView] = useState<View>("all");
-  const [missDefault, setMissDefault] = useState<Resolution>("keep");
+  // Most misses are bought back, so that is the default; each browser remembers a different choice.
+  const [missDefault, setMissDefault] = useState<Resolution>("buyback");
   const [lastName, setLastName] = useState("");
   const [focusSlot, setFocusSlot] = useState<number | null>(null);
   const [quick, setQuick] = useState({ name: "" });
@@ -49,7 +50,7 @@ export function EntryGrid({
 
   useEffect(() => {
     try {
-      const v = localStorage.getItem("bb.missDefault");
+      const v = localStorage.getItem("bb.missDefault2");
       if (v === "buyback" || v === "keep") setMissDefault(v);
       if (localStorage.getItem("bb.dir") === "r") setDir("r");
     } catch {}
@@ -494,7 +495,7 @@ export function EntryGrid({
               onChange={(e) => {
                 setMissDefault(e.target.value as Resolution);
                 try {
-                  localStorage.setItem("bb.missDefault", e.target.value);
+                  localStorage.setItem("bb.missDefault2", e.target.value);
                 } catch {}
               }}
             >

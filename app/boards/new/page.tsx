@@ -21,6 +21,24 @@ async function shrinkImage(file: File, maxSide = 1600): Promise<Blob> {
   return new Promise((res) => canvas.toBlob((b) => res(b!), "image/jpeg", 0.9));
 }
 
+const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
+/** Give every card without a winning number a free one, spread over the board. */
+function fillNumbers(d: Draft): Draft {
+  const used = new Set(d.prizes.filter((p) => !p.is_last_one && p.number != null).map((p) => p.number as number));
+  const missing = d.prizes.filter((p) => !p.is_last_one && p.number == null).length;
+  if (!missing) return d;
+  const free = Array.from({ length: d.total_sp }, (_, i) => i + 1).filter((n) => !used.has(n));
+  // Spread over the free numbers, then deal them out in random order so the list order gives nothing away.
+  const picks = spreadNumbers(missing, free.length).map((i) => free[i - 1]);
+  for (let i = picks.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [picks[i], picks[j]] = [picks[j], picks[i]];
+  }
+  let k = 0;
+  return { ...d, prizes: d.prizes.map((p) => (p.is_last_one || p.number != null ? p : { ...p, number: picks[k++] ?? null })) };
+}
+
 export default function NewBoardPage() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("image");
@@ -48,19 +66,24 @@ export default function NewBoardPage() {
   }, []);
 
   const addImages = useCallback((files: File[]) => {
-    const imgs = files.filter((f) => f.type.startsWith("image/"));
+    const imgs = files.filter((f) => f.type.startsWith("image/") || isPdf(f));
+    if (!files.length) return;
+    setError(imgs.length < files.length ? "ใส่ได้เฉพาะรูปกับ PDF (ไฟล์ Excel / CSV ใช้แท็บอัปโหลดตาราง)" : null);
     if (!imgs.length) return;
-    setError(null);
     setImages((cur) => [...cur, ...imgs.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, 4));
   }, []);
 
-  const readImages = async () => {
-    if (!images.length) return;
+  const readImages = async (files: File[] = images.map((i) => i.file)) => {
+    if (!files.length) return;
     setError(null);
     setBusy(true);
     try {
       const form = new FormData();
-      for (const { file } of images) {
+      for (const file of files) {
+        if (isPdf(file)) {
+          form.append("file", file);
+          continue;
+        }
         const blob = await shrinkImage(file);
         form.append("file", new File([blob], file.name || "image.jpg", { type: blob.type || file.type }));
       }
@@ -83,6 +106,7 @@ export default function NewBoardPage() {
   }, [mode, addImages]);
 
   const readTable = async (file?: File) => {
+    if (file && isPdf(file)) return readImages([file]); // the AI reads a PDF list
     setError(null);
     setBusy(true);
     try {
@@ -124,10 +148,12 @@ export default function NewBoardPage() {
   };
 
   const tabs: { id: Mode; label: string; desc: string }[] = [
-    { id: "image", label: "อัปโหลดรูปโปสเตอร์", desc: "AI อ่านเลขรางวัล ราคา โปร และ Buyback ให้" },
+    { id: "image", label: "อัปโหลดโปสเตอร์ / ลิสต์การ์ด", desc: "รูปหรือ PDF · AI อ่านการ์ด ราคา โปร และ Buyback ให้" },
     { id: "table", label: "อัปโหลดตาราง", desc: "CSV / Excel หรือวางจาก Google Sheets" },
     { id: "manual", label: "กรอกเอง", desc: "พิมพ์ข้อมูลทั้งหมดเอง" },
   ];
+
+  const noNumber = draft ? draft.prizes.filter((p) => !p.is_last_one && p.number == null).length : 0;
 
   if (wizard)
     return (
@@ -179,18 +205,25 @@ export default function NewBoardPage() {
               addImages([...e.dataTransfer.files]);
             }}
           >
-            <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { addImages([...(e.target.files || [])]); e.target.value = ""; }} />
+            <input type="file" accept="image/*,application/pdf,.pdf" multiple className="hidden" onChange={(e) => { addImages([...(e.target.files || [])]); e.target.value = ""; }} />
             <div className="text-3xl">🖼️</div>
-            <div className="text-sm">ลากรูปมาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 รูป)</div>
-            <div className="text-xs text-muted">ใส่ได้ทั้งโปสเตอร์และรูปตารางรายการการ์ด/ราคา ระบบจะรวมข้อมูลให้: เลขรางวัลเอาจาก No. บนโปสเตอร์ ชื่อและราคาเอาจากตาราง</div>
+            <div className="text-sm">ลากรูปหรือ PDF มาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 ไฟล์)</div>
+            <div className="text-xs text-muted">ใส่ลิสต์การ์ด PDF อย่างเดียวก็ได้ หรือใส่คู่กับโปสเตอร์: เลขรางวัลเอาจากโปสเตอร์ ชื่อและราคาเอาจากลิสต์</div>
           </label>
           {images.length > 0 && (
             <div className="mt-3 space-y-3">
               <div className="flex flex-wrap gap-2">
                 {images.map((img, i) => (
                   <div key={img.url} className="relative">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={img.url} alt="" className="h-28 rounded-lg border border-line object-cover" />
+                    {isPdf(img.file) ? (
+                      <div className="flex h-28 w-36 flex-col items-center justify-center gap-1 rounded-lg border border-line bg-ink/40 p-2 text-center">
+                        <div className="text-2xl">📄</div>
+                        <div className="line-clamp-2 break-all text-[11px] text-muted">{img.file.name}</div>
+                      </div>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={img.url} alt="" className="h-28 rounded-lg border border-line object-cover" />
+                    )}
                     <button
                       className="absolute right-1 top-1 rounded-full bg-ink/80 px-1.5 text-xs text-white"
                       onClick={() => setImages(images.filter((_, j) => j !== i))}
@@ -201,8 +234,8 @@ export default function NewBoardPage() {
                   </div>
                 ))}
               </div>
-              <button className="btn-gold" onClick={readImages} disabled={busy}>
-                {busy ? "กำลังอ่านรูป... (อาจใช้เวลาครึ่งนาที)" : `อ่านข้อมูลจาก ${images.length} รูป`}
+              <button className="btn-gold" onClick={() => readImages()} disabled={busy}>
+                {busy ? "กำลังอ่านไฟล์... (อาจใช้เวลาครึ่งนาที)" : `อ่านข้อมูลจาก ${images.length} ไฟล์`}
               </button>
             </div>
           )}
@@ -212,8 +245,8 @@ export default function NewBoardPage() {
       {mode === "table" && (
         <div className="card grid gap-4 p-4 md:grid-cols-2">
           <div className="space-y-2">
-            <label className="label">ไฟล์ .csv หรือ .xlsx</label>
-            <input type="file" accept=".csv,.xlsx,.tsv,.txt" className="field" onChange={(e) => e.target.files?.[0] && readTable(e.target.files[0])} />
+            <label className="label">ไฟล์ .csv, .xlsx หรือ .pdf</label>
+            <input type="file" accept=".csv,.xlsx,.tsv,.txt,.pdf" className="field" onChange={(e) => e.target.files?.[0] && readTable(e.target.files[0])} />
             <a href="/api/template" className="inline-block text-xs text-gold underline">
               ดาวน์โหลดเทมเพลต CSV
             </a>
@@ -242,6 +275,14 @@ export default function NewBoardPage() {
               {draft.warnings.map((w, i) => (
                 <div key={i}>• {w}</div>
               ))}
+            </div>
+          )}
+          {!(poster && spread) && noNumber > 0 && (
+            <div className="card flex flex-wrap items-center justify-between gap-3 border-gold/50 p-3 text-sm">
+              <span>ลิสต์การ์ดไม่มีเลขรางวัล: กรอกเองในตาราง ใส่โปสเตอร์คู่กับลิสต์ หรือให้ระบบสุ่มให้</span>
+              <button className="btn-gold" onClick={() => { setError(null); setDraft(fillNumbers(draft)); }}>
+                สุ่มเลขที่ยังว่างให้กระจาย
+              </button>
             </div>
           )}
           <BoardForm draft={draft} setDraft={(d) => setDraft({ ...d, warnings: draft.warnings })} />
