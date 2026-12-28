@@ -13,20 +13,21 @@ Return ONLY JSON with this shape:
   "promos": [{"sp": number, "price": number, "label": string}],  // bundle deals: the price of ALL those SP together, e.g. 3 SP DEAL 43,500 (use the discounted price, not the struck-through one)
   "early_sp": number,             // opening promo: a cheaper price PER SP for only the first N SP, e.g. "PROMO 10 SP ONLY 33,900" -> early_sp 10, 0 if none
   "early_price": number,          // that per-SP opening price, e.g. 33900 (NOT a bundle price), 0 if none
-  "prizes": [{"number": number|null, "name": string, "value": number, "is_last_one": boolean}],
+  "prizes": [{"poster_number": number|null, "list_number": number|null, "name": string, "value": number, "is_last_one": boolean}],
   "notes": string                 // other rules on the poster, e.g. "Guaranteed PSA 10"
 }
 Rules for prizes:
-- Every prize card has a label "No. X": that X is the winning number.
+- "poster_number": the winning number printed as a label on the card ON THE POSTER ("No. 7", "# 007", "NO.007"). null when there is no poster or no label.
+- "list_number": the number of that card's row in a CARD LIST / TABLE file (its "No.", "ลำดับ", "#" or "เลข" column). null when no file is a list. Never copy one into the other: the shop chooses which to use.
 - "name": the Pokémon/card name in English if you can identify it (keep set codes or variants like "LV.X SP", "VMAX", "SAR"), else the text on the card.
 - "value": the price in the starburst/badge next to the card, as a number. Use 0 when no price is shown.
-- The card marked "LAST ONE" has "number": null and "is_last_one": true.
+- The card marked "LAST ONE" has "poster_number": null and "is_last_one": true.
 - Include every prize card, big and small. Do not invent cards.
 Numbers must be plain integers without commas.`;
 
 const MULTI_PROMPT = `
 You are given SEVERAL images of the SAME board. Typically one is the promotional poster and another is a card list / price table (often a phone screenshot of a spreadsheet or doc). Combine them into ONE board:
-- The winning number of a card is the "No. X" label on the POSTER. A table column like "hit number", "#", "ลำดับ" is usually just a row/rank index, NOT the winning number. Use a table number as the winning number only if the poster shows no "No." labels at all.
+- Return both numbers for each card: "poster_number" from the label on the poster and "list_number" from the matching table row.
 - Match each table row to a poster card: first by price (a price on the poster badge equals the table price), then by card name / Pokémon in the artwork, then by order (both are usually sorted from most to least valuable).
 - Prefer the table's card name (it is easier to read) and the table's price, especially for cards whose price is not printed on the poster.
 - Ignore quantity columns such as "total" / "จำนวน" when they are 1.
@@ -35,9 +36,9 @@ You are given SEVERAL images of the SAME board. Typically one is the promotional
 
 const LIST_PROMPT = `
 If a file is the shop's own CARD LIST (a PDF, or a picture of a table), e.g. "LIST CARD GAME POKEMON" with columns No. / Code / Card List / Total / Price / Status / Remark:
-- Its "No." (or "ลำดับ", "#") column is only a row index, NEVER a winning number, and "Code" (P359) is the shop's stock code. When no poster shows the winning numbers, return "number": null for every card.
+- Its "No." (or "ลำดับ", "#") column goes in "list_number". "Code" (P359) is the shop's stock code, not a number to return, and a card number inside the name (#013) is not one either.
 - Each row for a single card is one prize: "name" is the Card List text exactly as written (keep the year, the card number such as #013, and Thai words), "value" is its Price.
-- A row whose Remark says LAST ONE is the LAST ONE prize: "is_last_one": true, "number": null.
+- A row whose Remark says LAST ONE is the LAST ONE prize: "is_last_one": true.
 - A row for the many non-winning cards (e.g. "PSA10 (เกลือ)", quantity 83) is NOT a prize. Leave it out of "prizes" and return its quantity as "filler_qty" and its Price as "filler_total".
 - Ignore the Total row. The settings are usually written below the table: "MYSTERY PACK 100 SP" -> total_sp 100, "1 SP / 34,900" -> price_per_sp, "3 SP / 100,000" -> promos, "Buy Back -1,000" -> buyback_amount 1000 (always positive).
 - "name" of the board: a short title from the heading, e.g. "Pokemon Oripa 29/12/2026".`;
@@ -66,7 +67,8 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          number: { type: ["number", "null"] },
+          poster_number: { type: ["number", "null"] },
+          list_number: { type: ["number", "null"] },
           name: { type: "string" },
           value: { type: "number" },
           is_last_one: { type: "boolean" },
@@ -220,6 +222,8 @@ const num = (v: unknown): number => {
   return 0;
 };
 
+const posNum = (v: unknown): number | null => (v == null || v === "" || num(v) < 1 ? null : Math.round(num(v)));
+
 export function sanitizeDraft(raw: unknown): BoardDraft {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const r = (raw || {}) as any;
@@ -228,7 +232,10 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
   const prizes = (Array.isArray(r.prizes) ? r.prizes : [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((p: any) => ({
-      number: p.is_last_one ? null : p.number == null || p.number === "" ? null : num(p.number),
+      // The poster's label is the winning number; a list's "No." is only offered as a choice.
+      number: p.is_last_one ? null : posNum(p.number ?? p.poster_number),
+      poster_number: p.is_last_one ? null : posNum(p.poster_number),
+      list_number: p.is_last_one ? null : posNum(p.list_number),
       name: String(p.name || "").trim() || "ไม่ทราบชื่อ",
       value: num(p.value),
       is_last_one: Boolean(p.is_last_one),
@@ -236,8 +243,6 @@ export function sanitizeDraft(raw: unknown): BoardDraft {
   // A board may have several LAST ONE prizes (all go to whoever buys the final SP).
   const noValue = prizes.filter((p: BoardDraft["prizes"][number]) => !p.value);
   if (noValue.length) warnings.push(`มีการ์ด ${noValue.length} ใบที่ยังไม่มีมูลค่า กรุณาใส่เองเพื่อให้ประเมินความเสี่ยงได้แม่น`);
-  const noNumber = prizes.filter((p: BoardDraft["prizes"][number]) => !p.is_last_one && p.number == null);
-  if (noNumber.length) warnings.push(`มีการ์ด ${noNumber.length} ใบที่ยังไม่มีเลขรางวัล`);
   const promos = (Array.isArray(r.promos) ? r.promos : [])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((p: any) => ({ sp: num(p.sp), price: num(p.price), label: p.label ? String(p.label) : `${num(p.sp)} SP DEAL` }))

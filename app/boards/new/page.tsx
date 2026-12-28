@@ -8,6 +8,7 @@ import { spreadNumbers } from "@/lib/calc";
 
 type Mode = "image" | "table" | "manual";
 type Draft = BoardDraftState & { warnings?: string[] };
+type NumberSource = "poster" | "list" | "random";
 
 /** Shrink large posters so the upload stays under serverless body limits. */
 async function shrinkImage(file: File, maxSide = 1600): Promise<Blob> {
@@ -52,6 +53,7 @@ export default function NewBoardPage() {
   const [poster, setPoster] = useState(false);
   const [spread, setSpread] = useState(true);
   const [wizard, setWizard] = useState(false);
+  const [randomized, setRandomized] = useState(false);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("poster") === "1") {
@@ -153,7 +155,37 @@ export default function NewBoardPage() {
     { id: "manual", label: "กรอกเอง", desc: "พิมพ์ข้อมูลทั้งหมดเอง" },
   ];
 
+  const regular = draft ? draft.prizes.filter((p) => !p.is_last_one) : [];
+  const sourceNumbers = (id: "poster" | "list") => regular.map((p) => (id === "poster" ? p.poster_number : p.list_number) ?? null);
+  const sample = (ns: (number | null)[]) => {
+    const got = ns.filter((x): x is number => x != null);
+    return got.length ? `${got.slice(0, 6).join(", ")}${got.length > 6 ? " …" : ""} (${got.length}/${regular.length})` : "";
+  };
+  const posterNums = sourceNumbers("poster"), listNums = sourceNumbers("list");
+  const has = (ns: (number | null)[]) => ns.filter((x) => x != null).length;
+  const sources: { id: NumberSource; label: string; count: number; sample: string }[] = [
+    { id: "poster", label: "ตามโปสเตอร์", count: has(posterNums), sample: sample(posterNums) || "ไม่พบเลขบนโปสเตอร์" },
+    { id: "list", label: "ตามลิสต์การ์ด", count: has(listNums), sample: sample(listNums) || "ไม่พบเลขในลิสต์" },
+    { id: "random", label: "สุ่มให้กระจาย", count: regular.length, sample: "กดซ้ำเพื่อสุ่มใหม่" },
+  ];
+  // Follows the table: the marked source is the one whose numbers are in it right now.
+  const same = (ns: (number | null)[]) => has(ns) > 0 && regular.every((p, i) => ns[i] == null || p.number === ns[i]);
+  const activeSource: NumberSource | null = poster && spread ? "random" : same(posterNums) ? "poster" : same(listNums) ? "list" : randomized ? "random" : null;
+  const pickSource = (id: NumberSource) => {
+    if (!draft) return;
+    setError(null);
+    setSpread(false);
+    setRandomized(id === "random");
+    const cleared = {
+      ...draft,
+      prizes: draft.prizes.map((p) => (p.is_last_one ? p : { ...p, number: id === "poster" ? p.poster_number ?? null : id === "list" ? p.list_number ?? null : null })),
+    };
+    setDraft(id === "random" ? fillNumbers(cleared) : cleared);
+  };
   const noNumber = draft ? draft.prizes.filter((p) => !p.is_last_one && p.number == null).length : 0;
+
+  const tooHigh = draft ? regular.filter((p) => p.number != null && p.number > draft.total_sp).length : 0;
+  const showSource = has(posterNums) > 0 || has(listNums) > 0 || (noNumber > 0 && mode !== "manual");
 
   if (wizard)
     return (
@@ -208,7 +240,7 @@ export default function NewBoardPage() {
             <input type="file" accept="image/*,application/pdf,.pdf" multiple className="hidden" onChange={(e) => { addImages([...(e.target.files || [])]); e.target.value = ""; }} />
             <div className="text-3xl">🖼️</div>
             <div className="text-sm">ลากรูปหรือ PDF มาวาง คลิกเลือกไฟล์ หรือกด Ctrl/⌘+V (ได้สูงสุด 4 ไฟล์)</div>
-            <div className="text-xs text-muted">ใส่ลิสต์การ์ด PDF อย่างเดียวก็ได้ หรือใส่คู่กับโปสเตอร์: เลขรางวัลเอาจากโปสเตอร์ ชื่อและราคาเอาจากลิสต์</div>
+            <div className="text-xs text-muted">ใส่ลิสต์การ์ด PDF อย่างเดียวก็ได้ หรือใส่คู่กับโปสเตอร์: ชื่อและราคาเอาจากลิสต์ เลขรางวัลเลือกได้ว่าจะใช้ตามโปสเตอร์หรือลิสต์</div>
           </label>
           {images.length > 0 && (
             <div className="mt-3 space-y-3">
@@ -277,12 +309,38 @@ export default function NewBoardPage() {
               ))}
             </div>
           )}
-          {!(poster && spread) && noNumber > 0 && (
-            <div className="card flex flex-wrap items-center justify-between gap-3 border-gold/50 p-3 text-sm">
-              <span>ลิสต์การ์ดไม่มีเลขรางวัล: กรอกเองในตาราง ใส่โปสเตอร์คู่กับลิสต์ หรือให้ระบบสุ่มให้</span>
-              <button className="btn-gold" onClick={() => { setError(null); setDraft(fillNumbers(draft)); }}>
-                สุ่มเลขที่ยังว่างให้กระจาย
-              </button>
+          {showSource && (
+            <div className="card space-y-3 border-gold/50 p-4">
+              <div className="font-semibold">เลขรางวัลเอาจากไหน</div>
+              <div className="grid gap-2 md:grid-cols-3">
+                {sources.map((s) => (
+                  <button
+                    key={s.id}
+                    className={`rounded-xl border-2 p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${activeSource === s.id ? "border-gold bg-gold/10" : "border-line hover:border-muted"}`}
+                    disabled={s.count === 0}
+                    aria-pressed={activeSource === s.id}
+                    onClick={() => pickSource(s.id)}
+                  >
+                    <div className={`text-sm font-semibold ${activeSource === s.id ? "text-gold" : ""}`}>{s.label}</div>
+                    <div className="num mt-1 text-xs text-muted">{s.sample}</div>
+                  </button>
+                ))}
+              </div>
+              {noNumber > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-warn">
+                  <span>
+                    <span>การ์ดที่ยังไม่มีเลข</span> <span className="num">{noNumber}</span> <span>ใบ</span>
+                  </span>
+                  {activeSource && (
+                    <button className="btn-ghost text-xs" onClick={() => { setError(null); setDraft(fillNumbers(draft)); }}>
+                      สุ่มเฉพาะใบที่ว่าง
+                    </button>
+                  )}
+                </div>
+              )}
+              {tooHigh > 0 && (
+                <p className="text-sm text-hit">มีเลขเกินจำนวน SP ของกระดาน กรุณาแก้ในตารางก่อนบันทึก</p>
+              )}
             </div>
           )}
           <BoardForm draft={draft} setDraft={(d) => setDraft({ ...d, warnings: draft.warnings })} />

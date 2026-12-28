@@ -89,7 +89,7 @@ export type BoardInput = {
   source?: unknown;
   /** "draft": a poster being prepared; it opens for sale later. */
   status?: "open" | "draft";
-  prizes: { number: number | null; name: string; value: number; is_last_one: boolean }[];
+  prizes: { number: number | null; name: string; value: number; is_last_one: boolean; poster_number?: number | null; list_number?: number | null }[];
 };
 
 /**

@@ -3,7 +3,15 @@ import { useMemo } from "react";
 import { baht, boardStats, pct, type Board, type Promo } from "@/lib/calc";
 import { RiskBadge } from "./ui";
 
-export type PrizeDraft = { number: number | null; name: string; value: number; is_last_one: boolean };
+export type PrizeDraft = {
+  number: number | null;
+  name: string;
+  value: number;
+  is_last_one: boolean;
+  /** What the AI read on the poster / in the card list, so the shop can pick which to use. */
+  poster_number?: number | null;
+  list_number?: number | null;
+};
 export type BoardDraftState = {
   name: string;
   price_per_sp: number;
