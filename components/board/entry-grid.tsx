@@ -271,13 +271,15 @@ export function EntryGrid({
     }
     if (qtyDraft !== null) return;
     const items: { slot: number | null; number: number | null; hit: boolean; place: string; refill: boolean }[] = [];
+    let blanks = 0;
     const seenS = new Set<number>(), seenN = new Set<number>();
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
       const tag = lines.length > 1 ? `บรรทัด ${i + 1}: ` : "";
       if (!l.env && !l.number) {
-        envRefs.current[i]?.focus();
-        return bad(tag + "ใส่ซองที่หรือเลขที่ได้");
+        // Bought now, envelope and number keyed in later.
+        blanks++;
+        continue;
       }
       const at = l.env ? toSlot(l.row, l.env) : {};
       if (at.err) return bad(tag + at.err);
@@ -295,17 +297,31 @@ export function EntryGrid({
       if (number != null) seenN.add(number);
       items.push({ slot, number, hit: number != null && prizeByNumber.has(number), place: slot == null ? "" : placeText(l.row, l.env), refill });
     }
+    // Envelopes this player already paid for ("ซื้อไว้ก่อน") get their numbers first; empty lines are always new SP.
+    const waiting = pendingByName.get(name) || [];
+    const fillN = Math.min(waiting.length, items.length);
+    const added = items.length - fillN + blanks;
+    if (!repeat && added > total - soldCount) return bad(`กระดานเหลือแค่ ${total - soldCount} ซอง`);
+    // An empty line is a sale: ask first, so a stray Enter never bills anyone.
+    if (
+      blanks &&
+      !confirm(
+        `${name} ซื้อเพิ่ม ${blanks} SP โดยยังไม่มีซองและเลข (คีย์ทีหลังได้)` +
+          (waiting.length ? `\n\n${name} มีซองที่ซื้อไว้และรอคีย์อยู่แล้ว ${waiting.length} ซอง ถ้าไม่ได้ซื้อเพิ่ม ให้กดยกเลิก แล้วใส่ซองหรือเลขก่อนบันทึก` : "")
+      )
+    )
+      return envRefs.current[lines.findIndex((l) => !l.env && !l.number)]?.focus();
     setSaving(-2);
     try {
       let latest: BoardData | null = null;
-      // Envelopes this player already paid for ("ซื้อไว้ก่อน") get their numbers first.
-      const waiting = pendingByName.get(name) || [];
-      const fillN = Math.min(waiting.length, items.length);
       for (let i = 0; i < fillN; i++) {
         const it = items[i];
         latest = (await api<{ board: BoardData }>(`/api/draws/${waiting[i].id}`, { method: "PATCH", json: { slotNo: it.slot, number: it.number, resolution: it.hit ? "keep" : missDefault } })).board;
       }
-      const rest = items.slice(fillN);
+      const rest: { slot: number | null; number: number | null; hit: boolean }[] = [
+        ...items.slice(fillN),
+        ...Array.from({ length: blanks }, () => ({ slot: null, number: null, hit: false })),
+      ];
       if (rest.length) {
         latest = (
           await api<{ board: BoardData }>(`/api/boards/${board.id}/turns`, {
@@ -320,7 +336,10 @@ export function EntryGrid({
       const left = waiting.length - fillN;
       setQuickMsg({
         text:
-          `บันทึกแล้ว: ${name} ${items.length > 1 ? `${items.length} SP ` : ""}→ ${items.map((x) => `${x.place} ${x.number == null ? "(ยังไม่ใส่เลข)" : `เลข ${x.number}`}`).join(" · ")}` +
+          `บันทึกแล้ว: ${name} ${items.length + blanks > 1 ? `${items.length + blanks} SP ` : ""}→ ${[
+            ...items.map((x) => `${x.place} ${x.number == null ? "(ยังไม่ใส่เลข)" : `เลข ${x.number}`}`.trim()),
+            ...(blanks ? [`ซื้อไว้ก่อน ${blanks} SP รอคีย์ซองและเลข`] : []),
+          ].join(" · ")}` +
           (fillN ? ` · คีย์ให้จุ่มที่ซื้อไว้ ${fillN} ซอง${left ? ` (ยังรออีก ${left})` : ""}` : "") +
           (hits.length ? ` ${hits.join(" ")}` : "") +
           (repeat && items.some((x) => x.refill) ? " · เติมซ้ำ (ซองหรือเลขนี้เคยออกแล้ว)" : ""),
@@ -368,7 +387,7 @@ export function EntryGrid({
   const fillRow = async (d: Draw) => {
     const f = fill[d.id] || { row: "", env: "", number: "" };
     const number = f.number ? Number(f.number) : null;
-    if (!f.env && number == null) return setErrors((x) => ({ ...x, [-d.id]: d.slot_no == null ? "ใส่ซองที่หรือเลขที่ได้" : "ใส่เลข" }));
+    if (!f.env && number == null) return setErrors((x) => ({ ...x, [-d.id]: d.slot_no == null ? "ใส่ซองหรือเลขอย่างน้อย 1 ช่อง" : "ใส่เลข" }));
     const at = f.env ? toSlot(f.row, f.env) : { slot: d.slot_no, err: undefined };
     const slot = at.slot ?? null;
     const err = at.err
@@ -637,7 +656,7 @@ export function EntryGrid({
               lineHint
             ) : (
               <span className="text-muted">
-                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ใส่เลขอย่างเดียวได้ หรือใส่ซองที่แล้วคีย์เลขทีหลัง · ซื้อหลาย SP กรอกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
+                Enter = ช่องถัดไป ช่องสุดท้ายกด Enter บันทึกทั้งหมด · ใส่แค่เลขหรือแค่ซองก็ได้ เว้นว่างทั้งบรรทัด = ซื้อไว้ก่อน คีย์ทีหลัง · ซื้อหลาย SP กรอกจำนวนแล้วคีย์ทีละบรรทัด คิดราคาโปรเป็นรอบเดียว · เว้นแถวว่าง = นับซองรวมทั้งกระดาน (1-{total})
               </span>
             )}
           </div>
