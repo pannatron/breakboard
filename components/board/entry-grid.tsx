@@ -233,6 +233,7 @@ export function EntryGrid({
   const navKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
+    if (e.repeat) return;
     const box = e.currentTarget.closest(".quick-box");
     const all = box ? [...box.querySelectorAll<HTMLInputElement>('input[data-nav="1"]')] : [];
     const i = all.indexOf(e.currentTarget);
@@ -263,6 +264,7 @@ export function EntryGrid({
   })();
 
   const quickSave = async () => {
+    if (saving !== null || renaming !== null) return;
     const name = quick.name.trim();
     const bad = (text: string) => setQuickMsg({ text, bad: true });
     if (!name) {
@@ -302,15 +304,6 @@ export function EntryGrid({
     const fillN = Math.min(waiting.length, items.length);
     const added = items.length - fillN + blanks;
     if (!repeat && added > total - soldCount) return bad(`กระดานเหลือแค่ ${total - soldCount} ซอง`);
-    // An empty line is a sale: ask first, so a stray Enter never bills anyone.
-    if (
-      blanks &&
-      !confirm(
-        `${name} ซื้อเพิ่ม ${blanks} SP โดยยังไม่มีซองและเลข (คีย์ทีหลังได้)` +
-          (waiting.length ? `\n\n${name} มีซองที่ซื้อไว้และรอคีย์อยู่แล้ว ${waiting.length} ซอง ถ้าไม่ได้ซื้อเพิ่ม ให้กดยกเลิก แล้วใส่ซองหรือเลขก่อนบันทึก` : "")
-      )
-    )
-      return envRefs.current[lines.findIndex((l) => !l.env && !l.number)]?.focus();
     setSaving(-2);
     try {
       let latest: BoardData | null = null;
