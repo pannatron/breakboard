@@ -11,11 +11,55 @@ type Report = {
   boards: any[];
   players: any[];
   hits: any[];
-  days: { day: string; sp: number; revenue: number }[];
+  days: { day: string; sp: number; revenue: number; pnl: number }[];
 };
 
-/** Short label over a bar: 87,000 → 87k, 122,500 → 122.5k (full amount in the tooltip). */
-const shortBaht = (n: number) => (Math.abs(n) >= 1000 ? `${(n / 1000).toFixed(n % 1000 ? 1 : 0)}k` : fmt(n));
+function DailyChart({ days }: { days: Report["days"] }) {
+  const high = Math.max(0, ...days.flatMap(d => [d.revenue, d.pnl]));
+  const low = Math.min(0, ...days.map(d => d.pnl));
+  const scale = 172 / Math.max(1, high - low);
+  const zero = 24 - low * scale;
+  return (
+    <section className="card min-w-0 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">ยอดขายและกำไรรายวัน</h2>
+        <div className="flex gap-4 text-xs font-semibold">
+          <span className="text-gold"><span aria-hidden="true">■ </span>ยอดขาย</span>
+          <span className="text-good"><span aria-hidden="true">■ </span>กำไร</span>
+          <span className="text-hit"><span aria-hidden="true">■ </span>ขาดทุน</span>
+        </div>
+      </div>
+      <div className="overflow-x-auto print:overflow-visible">
+        <div className="flex print:flex-wrap">
+          {days.map(d => (
+            <div key={d.day} className="num min-w-[9rem] flex-1 rounded-lg text-center hover:bg-white/5 print:basis-1/4 print:break-inside-avoid">
+              <div className="relative flex h-[220px] justify-center gap-1">
+                <div className="absolute inset-x-0 border-t border-muted/60" style={{ bottom: zero }} />
+                {[d.revenue, d.pnl].map((value, i) => {
+                  const height = Math.abs(value) * scale;
+                  const loss = value < 0;
+                  const tone = i === 0 ? "text-gold" : loss ? "text-hit" : "text-good";
+                  return (
+                    <div key={i} className={`relative w-[48%] max-w-24 ${tone}`}>
+                      <span className={`absolute left-1/2 w-3/5 max-w-10 -translate-x-1/2 bg-current ${loss ? "rounded-b" : "rounded-t"}`}
+                        style={{ bottom: loss ? zero - height : zero, height }} />
+                      <span className="absolute inset-x-0 whitespace-nowrap text-[11px] font-bold"
+                        style={{ bottom: loss ? zero - height - 20 : zero + height + 3 }}>
+                        <span className="sr-only">{i === 0 ? "ยอดขาย" : "กำไร"}</span>
+                        {fmt(value)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="pb-2 text-xs">{thaiDate(d.day + "T00:00:00+07:00", false)} · {d.sp} SP</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export default function ReportsPage() {
   const [month, setMonth] = useState(currentMonth());
@@ -24,7 +68,6 @@ export default function ReportsPage() {
     setR(null);
     api<Report>(`/api/reports?month=${month}`).then(setR);
   }, [month]);
-  const maxDay = Math.max(1, ...(r?.days.map((d) => d.revenue) || [1]));
   const label = new Date(`${month}-15T00:00:00Z`).toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "UTC" });
 
   return (
@@ -60,21 +103,7 @@ export default function ReportsPage() {
             <Stat label="กำไร" value={baht(r.totals.pnl)} tone={r.totals.pnl >= 0 ? "good" : "bad"} sub={`${r.totals.players} ผู้เล่น · โดน ${r.totals.hits} ใบ`} />
           </div>
 
-          <section className="card p-4">
-            <h2 className="mb-3 font-semibold">ยอดขายรายวัน</h2>
-            <div className="flex h-48 items-end gap-1">
-              {r.days.map((d) => (
-                <div key={d.day} className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end" title={`${d.day}: ${fmt(d.revenue)} บาท · ${d.sp} SP`}>
-                  {d.revenue > 0 && (
-                    <div className="num mb-1 whitespace-nowrap text-[11px] font-bold leading-none text-gold sm:text-xs">{r.days.length > 12 ? shortBaht(d.revenue) : fmt(d.revenue)}</div>
-                  )}
-                  <div className="min-h-[2px] w-full max-w-8 rounded-t bg-gold/80 group-hover:bg-gold" style={{ height: `${(d.revenue / maxDay) * 78}%` }} />
-                  <div className="num mt-1 text-xs text-muted">{Number(d.day.slice(8))}</div>
-                  {d.sp > 0 && <div className="num text-[10px] leading-none text-muted">{d.sp} SP</div>}
-                </div>
-              ))}
-            </div>
-          </section>
+          <DailyChart days={r.days} />
 
           <div className="grid gap-5 xl:grid-cols-2">
             <section className="card overflow-x-auto p-4">

@@ -1117,12 +1117,18 @@ export async function monthlyReport(month: string) {
     p.goods += d.goods_value;
     if (d.prize_id != null) p.hits++;
   }
+  // Attribute prizes and refunds to the Bangkok sale date, including later corrections.
+  const turnCosts = new Map<number, number>();
+  for (const d of draws) {
+    turnCosts.set(d.turn_id, (turnCosts.get(d.turn_id) || 0) + d.payout + d.goods_value);
+  }
   const days = new Map<string, Row>();
   for (const t of turns) {
     const day = new Date(new Date(t.created_at).getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-    const x = days.get(day) || { day, sp: 0, revenue: 0 };
+    const x = days.get(day) || { day, sp: 0, revenue: 0, pnl: 0 };
     x.sp += t.sp_count;
     x.revenue += t.charged_amount;
+    x.pnl += t.charged_amount - (turnCosts.get(t.id) || 0);
     days.set(day, x);
   }
 
