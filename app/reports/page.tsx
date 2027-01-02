@@ -29,21 +29,21 @@ function DailyChart({ days }: { days: Report["days"] }) {
           <span className="text-hit"><span aria-hidden="true">■ </span>ขาดทุน</span>
         </div>
       </div>
-      <div className="overflow-x-auto print:overflow-visible">
+      <div className="mt-3 snap-x snap-proximity overflow-x-auto print:overflow-visible">
         <div className="flex print:flex-wrap">
           {days.map(d => (
-            <div key={d.day} className="num min-w-[9rem] flex-1 rounded-lg text-center hover:bg-white/5 print:basis-1/4 print:break-inside-avoid">
-              <div className="relative flex h-[220px] justify-center gap-1">
+            <div key={d.day} className="num min-w-[8.5rem] flex-1 snap-start border-l border-line/70 text-center first:border-l-0 hover:bg-white/5 print:basis-1/4 print:break-inside-avoid">
+              <div className="relative flex h-[220px] justify-center gap-[4px]">
                 <div className="absolute inset-x-0 border-t border-muted/60" style={{ bottom: zero }} />
                 {[d.revenue, d.pnl].map((value, i) => {
-                  const height = Math.abs(value) * scale;
+                  const height = value === 0 ? 0 : Math.max(2, Math.abs(value) * scale);
                   const loss = value < 0;
                   const tone = i === 0 ? "text-gold" : loss ? "text-hit" : "text-good";
                   return (
-                    <div key={i} className={`relative w-[47%] max-w-[68px] ${tone}`}>
-                      <span className={`absolute left-1/2 w-[78%] max-w-[54px] -translate-x-1/2 bg-current ${loss ? "rounded-b" : "rounded-t"}`}
+                    <div key={i} className={`relative w-[29%] max-w-[46px] ${tone}`}>
+                      <span className={`absolute inset-x-0 bg-current ${loss ? "rounded-b" : "rounded-t"}`}
                         style={{ bottom: loss ? zero - height : zero, height }} />
-                      <span className="absolute inset-x-0 whitespace-nowrap text-[11px] font-bold"
+                      <span className={`absolute w-[62px] whitespace-nowrap text-[11px] font-bold ${i === 0 ? "right-0" : "left-0"}`}
                         style={{ bottom: loss ? zero - height - 20 : zero + height + 3 }}>
                         <span className="sr-only">{i === 0 ? "ยอดขาย" : "กำไร"}</span>
                         {fmt(value)}
@@ -52,7 +52,9 @@ function DailyChart({ days }: { days: Report["days"] }) {
                   );
                 })}
               </div>
-              <div className="pb-2 text-xs">{thaiDate(d.day + "T00:00:00+07:00", false)} · {d.sp} SP</div>
+              <div className="pb-2 text-xs font-semibold">{thaiDate(d.day + "T00:00:00+07:00", false)}
+                <div className="mt-0.5 text-[11px] font-normal text-muted">{d.sp} SP</div>
+              </div>
             </div>
           ))}
         </div>
