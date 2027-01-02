@@ -4,6 +4,7 @@ import { currentShop } from "./shop";
 import { shopInfo } from "./platform";
 import {
   boardStats,
+  isPendingDraw,
   drawEconomics,
   monthRange,
   perRow,
@@ -411,7 +412,7 @@ export type TurnInput = {
   boardId: number;
   player: { id?: number | null; name?: string | null };
   // slotNo/number null = bought now, envelope and number keyed in later (see fillDraw).
-  draws: { slotNo: number | null; number: number | null; resolution: Resolution; sellbackPct?: number | null }[];
+  draws: { blankMiss?: boolean; slotNo: number | null; number: number | null; resolution: Resolution; sellbackPct?: number | null }[];
   chargedAmount?: number | null;
   note?: string | null;
   lastOne?: { resolution: Resolution; sellbackPct?: number | null } | null;
@@ -479,7 +480,7 @@ export async function createTurn(input: TurnInput) {
   const seenSlots = new Set<number>();
   const seenNumbers = new Set<number>();
   input.draws.forEach((d, i) => {
-    if (d.slotNo == null && d.number == null) return; // pending: keyed in later
+    if (d.slotNo == null && d.number == null) return; // No position or number to validate.
     const row = `รายการที่ ${i + 1}`;
     // A number can be recorded without an envelope position.
     for (const [label, v] of [
@@ -518,13 +519,13 @@ export async function createTurn(input: TurnInput) {
     // One INSERT for every envelope in this turn (one database round-trip instead of one per SP).
     // [board, turn, player, kind, slot, number, prize, resolution, sellback %, payout, goods]
     const rows: unknown[][] = input.draws.flatMap((d): unknown[][] => {
-      if (d.slotNo == null && d.number == null)
+      if (d.slotNo == null && d.number == null && d.blankMiss !== true)
         return [[board.id, turnId, player.id, "draw", null, null, null, d.resolution === "buyback" ? "buyback" : "keep", null, 0, 0]];
       if (d.number == null) {
         // Envelope opened, number not recorded: counts as a miss (Buyback/keep). Key the number later if it won.
         const res: Resolution = d.resolution === "buyback" ? "buyback" : "keep";
         const eco = drawEconomics(board, null, res, null);
-        return [[board.id, turnId, player.id, "draw", d.slotNo, null, null, res, null, eco.payout, eco.goods]];
+        return [[board.id, turnId, player.id, "draw", d.slotNo, null, null, res, null, eco.payout, eco.goods, d.slotNo == null]];
       }
       // A winning number may hold several cards (a prize group): the SP gets the first, and each
       // other card gets its own "bonus" row so the player can keep or sell back each one.
@@ -542,14 +543,15 @@ export async function createTurn(input: TurnInput) {
       const main = [board.id, turnId, player.id, "draw", d.slotNo, d.number, prize?.id ?? null, resolution, pctUsed, eco.payout, eco.goods];
       return [main, ...group.slice(1).map((p) => bonusRow(board, turnId, player.id, d.number!, p, resolution, pctUsed))];
     });
+    // Only an explicitly completed, positionless miss has the extra flag.
     const values = rows
-      .map((_, i) => {
-        const n = (k: number) => `$${i * 11 + k}`;
-        return `(${Array.from({ length: 11 }, (_, k) => n(k + 1)).join(",")})`;
+      .map((row, i) => {
+        if (row.length === 11) row.push(false);
+        return `(${row.map((_, k) => `$${i * 12 + k + 1}`).join(",")})`;
       })
       .join(",");
     await q(
-      `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value) VALUES ${values}`,
+      `INSERT INTO draws(board_id, turn_id, player_id, kind, slot_no, number, prize_id, resolution, sellback_pct, payout, goods_value, blank_miss) VALUES ${values}`,
       rows.flat()
     );
   } catch (e) {
@@ -576,7 +578,7 @@ export async function createTurn(input: TurnInput) {
   }
 
   const hits = input.draws.flatMap((d) => (d.number == null ? [] : prizesOf(prizes, d.number)));
-  const pendingN = input.draws.filter((d) => d.number == null).length;
+  const pendingN = input.draws.filter((d) => d.number == null && d.slotNo == null && d.blankMiss !== true).length;
   await audit(
     "turn.create",
     `${player.name} ${pendingN === n ? "ซื้อ" : "จุ่ม"} ${n} SP ที่ "${board.name}" จ่าย ${charged.toLocaleString()} บาท` +
@@ -748,7 +750,7 @@ export async function boardLedger(boardId: number) {
     [boardId]
     ),
     q(
-      `SELECT d.player_id, d.kind, d.slot_no, d.number, d.resolution, d.payout, d.sellback_pct, pr.name AS prize_name, pr.value AS prize_value
+      `SELECT d.player_id, d.kind, d.slot_no, d.number, d.blank_miss, d.resolution, d.payout, d.sellback_pct, pr.name AS prize_name, pr.value AS prize_value
        FROM draws d LEFT JOIN prizes pr ON pr.id=d.prize_id WHERE d.board_id=$1 AND NOT d.voided ORDER BY d.id`,
       [boardId]
     ),
@@ -792,7 +794,7 @@ export async function boardLedger(boardId: number) {
     payments,
     players: players
       .map((p) => {
-        const mine = draws.filter((d) => d.player_id === p.id);
+        const mine = draws.filter((d) => d.player_id === p.id && !isPendingDraw(d as Draw));
         const bd = breakdown.get(p.id) || { dealSaved: 0, earlySaved: 0, earlySp: 0 };
         return {
           ...p,
@@ -840,7 +842,7 @@ export async function updateDrawResolution(drawId: number, resolution: Resolutio
  * Key in the envelope and/or number for an SP that was saved without them
  * ("ซื้อก่อน คีย์เลขทีหลัง", or an envelope saved without its number).
  */
-export async function fillDraw(drawId: number, input: { slotNo?: number | null; number?: number | null; resolution?: Resolution | null }) {
+export async function fillDraw(drawId: number, input: { blankMiss?: boolean; slotNo?: number | null; number?: number | null; resolution?: Resolution | null }) {
   const d = await q1(`SELECT * FROM draws WHERE id=$1`, [drawId]);
   if (!d) throw new AppError("ไม่พบรายการ", 404);
   if (d.voided) throw new AppError("รายการนี้ถูกยกเลิกแล้ว");
@@ -849,7 +851,7 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
   const per = perRow(board);
   const slotNo = input.slotNo ?? (d.slot_no as number | null);
   const number = input.number ?? null;
-  if (slotNo == null && number == null) throw new AppError("ใส่ซองที่หรือเลขที่ได้");
+  if (slotNo == null && number == null && input.blankMiss !== true) throw new AppError("ใส่ซองที่หรือเลขที่ได้");
   for (const [label, v] of [
     ["ตำแหน่งซอง", slotNo],
     ["เลข", number],
@@ -866,7 +868,10 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
     // Envelope only, no number: counts as a miss (Buyback/keep).
     const res: Resolution = (input.resolution ?? d.resolution) === "buyback" ? "buyback" : "keep";
     const eco = drawEconomics(board, null, res, null);
-    await q(`UPDATE draws SET slot_no=$1, resolution=$2, sellback_pct=NULL, payout=$3, goods_value=$4 WHERE id=$5`, [slotNo, res, eco.payout, eco.goods, drawId]);
+    const updated = await q1(`UPDATE draws SET slot_no=$1, resolution=$2, sellback_pct=NULL, payout=$3, goods_value=$4, blank_miss=$6
+      WHERE id=$5 AND kind='draw' AND number IS NULL AND NOT voided AND NOT blank_miss RETURNING id`,
+      [slotNo, res, eco.payout, eco.goods, drawId, slotNo == null]);
+    if (!updated) throw new AppError("ซองนี้ถูกบันทึกแล้ว กรุณารีเฟรช", 409);
     const player = await q1(`SELECT name FROM players WHERE id=$1`, [d.player_id]);
     await audit("draw.fill", `${player?.name}: คีย์ ${slotLabel(slotNo, per)} (ยังไม่ใส่เลข) ที่ "${board.name}"`, {
       boardId: board.id,
@@ -881,7 +886,7 @@ export async function fillDraw(drawId: number, input: { slotNo?: number | null; 
   const resolution: Resolution = prize ? "keep" : wanted === "buyback" ? "buyback" : "keep";
   const eco = drawEconomics(board, prize ? prize.value : null, resolution, null);
   try {
-    await q(`UPDATE draws SET slot_no=$1, number=$2, prize_id=$3, resolution=$4, sellback_pct=NULL, payout=$5, goods_value=$6 WHERE id=$7`, [
+    await q(`UPDATE draws SET blank_miss=false, slot_no=$1, number=$2, prize_id=$3, resolution=$4, sellback_pct=NULL, payout=$5, goods_value=$6 WHERE id=$7`, [
       slotNo,
       number,
       prize?.id ?? null,
@@ -1082,7 +1087,7 @@ export async function monthlyReport(month: string) {
   const payouts = sum(draws, "payout");
   const goods = sum(draws, "goods_value");
   const hits = draws.filter((d) => d.prize_id != null);
-  const misses = draws.filter((d) => d.prize_id == null);
+  const misses = draws.filter((d) => d.prize_id == null && !isPendingDraw(d as Draw));
 
   const byBoard = new Map<number, Row>();
   for (const t of turns) {

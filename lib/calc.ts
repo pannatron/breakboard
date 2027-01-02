@@ -44,7 +44,11 @@ export type Prize = {
 
 export type Resolution = "keep" | "buyback" | "sellback";
 
+export const isPendingDraw = (d: Draw) =>
+  d.kind === "draw" && d.number == null && d.slot_no == null && !d.blank_miss;
+
 export type Draw = {
+  blank_miss?: boolean;
   id: number;
   board_id: number;
   turn_id: number;
@@ -180,7 +184,7 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const soldSp = spDraws.length;
   const remainingSp = Math.max(0, board.total_sp - soldSp);
   // Bought but number not keyed yet: still unknown, so they share the remaining prizes with unsold SP.
-  const pendingSp = spDraws.filter((d) => d.number == null && d.slot_no == null).length;
+  const pendingSp = spDraws.filter(isPendingDraw).length;
   const unrevealed = remainingSp + pendingSp;
   const revenue = liveTurns.reduce((s, t) => s + t.charged_amount, 0);
   const listRevenue = liveTurns.reduce((s, t) => s + t.list_amount, 0);
@@ -269,8 +273,8 @@ export function boardStats(board: Board, prizes: Prize[], draws: Draw[], turns: 
   const heat = remainingSp === 0 ? "normal" : heatIndex >= 1.15 ? "hot" : heatIndex <= 0.75 ? "cold" : "normal";
 
   const resolutionCounts = {
-    missKeep: liveDraws.filter((d) => d.prize_id == null && d.resolution === "keep").length,
-    missBuyback: liveDraws.filter((d) => d.prize_id == null && d.resolution === "buyback").length,
+    missKeep: liveDraws.filter((d) => !isPendingDraw(d) && d.prize_id == null && d.resolution === "keep").length,
+    missBuyback: liveDraws.filter((d) => !isPendingDraw(d) && d.prize_id == null && d.resolution === "buyback").length,
     hitKeep: liveDraws.filter((d) => d.prize_id != null && d.resolution === "keep").length,
     hitSellback: liveDraws.filter((d) => d.prize_id != null && d.resolution === "sellback").length,
   };

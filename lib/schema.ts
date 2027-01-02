@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS draws (
   voided BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE draws ADD COLUMN IF NOT EXISTS blank_miss BOOLEAN NOT NULL DEFAULT false;
 -- Envelopes can be refilled with the same number in the same spot, so these are no longer unique.
 -- (The app still blocks repeats on boards where allow_repeat is turned off.)
 DROP INDEX IF EXISTS draws_board_slot;
