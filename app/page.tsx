@@ -7,6 +7,10 @@ import { api, Empty, ErrorBox, HeatTag, RiskBadge, Stat, thaiDate, useRole } fro
 type Item = { board: Board; stats: BoardStats };
 type Month = { totals: { revenue: number; pnl: number; sp: number; players: number; payouts: number; goods: number } };
 
+const monthOf = ({ board }: Item) => new Date(Date.parse(board.created_at) + 7 * 3600000).toISOString().slice(0, 7);
+const monthFormat = new Intl.DateTimeFormat("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" });
+const monthLabel = (key: string) => monthFormat.format(new Date(key + "-01T00:00:00Z"));
+
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [month, setMonth] = useState<Month | null>(null);
@@ -22,9 +26,25 @@ export default function Dashboard() {
     api<typeof cfg>("/api/config").then(setCfg).catch(() => {});
   }, []);
 
-  const open = items?.filter((i) => i.board.status === "open") || [];
-  const drafts = items?.filter((i) => i.board.status === "draft") || [];
-  const closed = items?.filter((i) => i.board.status === "closed") || [];
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [period, setPeriod] = useState("");
+  const boards = (items || []).filter(i => isAdmin || i.board.status !== "draft");
+  const months = [...new Set(boards.map(monthOf))].sort().reverse();
+  const search = query.trim().toLowerCase();
+  const filtered = boards.filter(i =>
+    (!status || i.board.status === status) && (!period || monthOf(i) === period) &&
+    i.board.name.toLowerCase().includes(search)
+  );
+  const open = filtered.filter(i => i.board.status === "open");
+  const drafts = filtered.filter(i => i.board.status === "draft");
+  const closed = new Map<string, Item[]>();
+  for (const item of filtered) {
+    if (item.board.status !== "closed") continue;
+    const key = monthOf(item);
+    if (!closed.has(key)) closed.set(key, []);
+    closed.get(key)!.push(item);
+  }
 
   return (
     <div className="space-y-6">
@@ -69,6 +89,37 @@ export default function Dashboard() {
         </Empty>
       )}
 
+      {boards.length > 0 && (
+        <section className="space-y-3" aria-label="กรองรายการกระดาน">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-[1fr_9rem_12rem_auto]">
+            <input type="search" className="field col-span-2 min-w-0 md:col-span-1" aria-label="ค้นหาชื่อกระดาน"
+              placeholder="ค้นหาชื่อกระดาน" value={query} onChange={e => setQuery(e.target.value)} />
+            <select className="field min-w-0" aria-label="สถานะกระดาน" value={status} onChange={e => setStatus(e.target.value)}>
+              <option value="">ทุกสถานะ</option>
+              <option value="open">เปิดขาย</option>
+              {isAdmin && <option value="draft">ร่าง</option>}
+              <option value="closed">ปิดแล้ว</option>
+            </select>
+            <select className="field min-w-0" aria-label="เดือนที่สร้าง" value={period} onChange={e => setPeriod(e.target.value)}>
+              <option value="">ทุกเดือนที่สร้าง</option>
+              {months.map(key => <option key={key} value={key}>{monthLabel(key)}</option>)}
+              {period && !months.includes(period) && <option value={period}>{monthLabel(period)}</option>}
+            </select>
+            <button className="btn-ghost col-span-2 md:col-span-1" disabled={!query && !status && !period}
+              onClick={() => { setQuery(""); setStatus(""); setPeriod(""); }}>ล้างตัวกรอง</button>
+          </div>
+          <div role="status" className="text-sm text-muted">กระดาน · {filtered.length} / {boards.length}</div>
+          {!filtered.length && <Empty>ไม่พบกระดานที่ตรงกับตัวกรอง</Empty>}
+        </section>
+      )}
+      {open.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm text-good">เปิดขาย · {open.length}</h2>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {open.map(i => <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />)}
+          </div>
+        </section>
+      )}
       {isAdmin && drafts.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-sm font-medium text-muted">โปสเตอร์ที่เตรียมไว้ (ยังไม่เปิดขาย)</h2>
@@ -79,21 +130,23 @@ export default function Dashboard() {
           </div>
         </section>
       )}
-      {open.length > 0 && (
-        <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {open.map((i) => (
-            <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />
-          ))}
-        </section>
-      )}
-      {closed.length > 0 && (
+      {closed.size > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted">ปิดแล้ว</h2>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {closed.map((i) => (
-              <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />
-            ))}
-          </div>
+          <h2 className="text-sm text-muted">ปิดแล้ว · {filtered.length - open.length - drafts.length}</h2>
+          {[...closed.keys()].sort().reverse().map(key => {
+            const group = closed.get(key)!;
+            const expand = Boolean(search || period);
+            return (
+              <details key={key + String(expand)} open={expand} className="card">
+                <summary className="cursor-pointer px-4 py-3 font-semibold text-gold">
+                  {monthLabel(key)} <span className="float-right text-sm font-normal text-muted">{group.length} กระดาน</span>
+                </summary>
+                <div className="grid gap-3 p-3 pt-0 md:grid-cols-2 xl:grid-cols-3">
+                  {group.map(i => <BoardCard key={i.board.id} item={i} onDelete={() => setDeleting(i)} />)}
+                </div>
+              </details>
+            );
+          })}
         </section>
       )}
       {deleting && (

@@ -2,6 +2,15 @@
 // shop picks English, components/i18n.tsx swaps these phrases in on the page.
 // Keys are the exact Thai fragments as they appear in the code.
 export const EN: Record<string, string> = {
+  "ไม่พบกระดานที่ตรงกับตัวกรอง": "No boards match these filters",
+  "ล้างตัวกรอง": "Clear filters",
+  "ทุกเดือนที่สร้าง": "All months",
+  "เดือนที่สร้าง": "Creation month",
+  "เปิดขาย": "Open",
+  "ทุกสถานะ": "All statuses",
+  "สถานะกระดาน": "Board status",
+  "ค้นหาชื่อกระดาน": "Search board names",
+  "กรองรายการกระดาน": "Filter boards",
   "🎨 ทำโปสเตอร์": "🎨 Make a poster",
   "ทำโปสเตอร์ใหม่": "New poster",
   "บันทึกแล้วไปทำโปสเตอร์ →": "Save and design the poster →",
