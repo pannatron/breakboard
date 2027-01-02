@@ -40,8 +40,8 @@ function DailyChart({ days }: { days: Report["days"] }) {
                   const loss = value < 0;
                   const tone = i === 0 ? "text-gold" : loss ? "text-hit" : "text-good";
                   return (
-                    <div key={i} className={`relative w-[48%] max-w-24 ${tone}`}>
-                      <span className={`absolute left-1/2 w-3/5 max-w-10 -translate-x-1/2 bg-current ${loss ? "rounded-b" : "rounded-t"}`}
+                    <div key={i} className={`relative w-[47%] max-w-[68px] ${tone}`}>
+                      <span className={`absolute left-1/2 w-[78%] max-w-[54px] -translate-x-1/2 bg-current ${loss ? "rounded-b" : "rounded-t"}`}
                         style={{ bottom: loss ? zero - height : zero, height }} />
                       <span className="absolute inset-x-0 whitespace-nowrap text-[11px] font-bold"
                         style={{ bottom: loss ? zero - height - 20 : zero + height + 3 }}>
